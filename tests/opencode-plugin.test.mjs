@@ -34,7 +34,7 @@ test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside 
             }),
         },
     };
-    const call = { sessionID: "test", agent: "build", messageID: "test", id: "test" };
+    const call = { sessionID: "test", agent: "build", messageID: "test", id: "test", signal: new AbortController().signal };
 
     try {
         await mkdir(repo);
@@ -46,7 +46,8 @@ test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside 
         git(repo, "add", "base.txt");
         git(repo, "commit", "-m", "base");
         await plugin.setup(ctx);
-        assert.deepEqual([...tools.keys()], ["prepare", "finalize", "undo", "rework"]);
+        assert.deepEqual([...tools.keys()], ["prepare", "finalize", "review", "review_feedback", "undo", "rework"]);
+        await assert.rejects(tools.get("review").execute({ range: "agent" }, call), /No finalized safe change/);
 
         const preparing = tools.get("prepare").execute({ path: feature, branch: "agent" }, call);
         await assert.rejects(tools.get("prepare").execute({ path: join(root, "other"), branch: "other" }, call),
@@ -64,9 +65,15 @@ test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside 
         const result = await tools.get("finalize").execute({}, call);
         assert.match(result.content, /Review agent changes: git diff/);
         assert.match(result.content, /Review all merged changes: git diff/);
+        assert.match(result.content, /On selection, call safe_change_review yourself/);
         assert.equal(await readFile(join(repo, "agent.txt"), "utf8"), "agent\n");
         await assert.rejects(tools.get("finalize").execute({}, call), /No prepared safe change/);
 
+        storage.set(`review:${repo}`, { sessionId: "test-review" });
+        await writeFile(join(feature, "dirty.txt"), "pending\n");
+        await assert.rejects(tools.get("undo").execute({}, call), /changed|dirty/i);
+        assert.equal(storage.get(`review:${repo}`).sessionId, "test-review");
+        await rm(join(feature, "dirty.txt"));
         await tools.get("undo").execute({}, call);
         assert.equal(git(repo, "status", "--porcelain"), "");
         assert.equal(git(repo, "branch", "--list", "agent"), "");
@@ -81,7 +88,14 @@ test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside 
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change for rework");
         await tools.get("finalize").execute({}, call);
+        storage.set(`review:${repo}`, { sessionId: "test-review" });
         const rework = join(root, "rework");
+        await writeFile(join(feature, "dirty.txt"), "pending\n");
+        await assert.rejects(tools.get("rework").execute({
+            path: rework, branch: "needs-rework",
+        }, call), /changed|dirty/i);
+        assert.equal(storage.get(`review:${repo}`).sessionId, "test-review");
+        await rm(join(feature, "dirty.txt"));
         const resultRework = await tools.get("rework").execute({
             path: rework, branch: "needs-rework",
         }, call);
@@ -93,7 +107,7 @@ test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside 
         assert.equal(git(repo, "branch", "--list", "agent"), "");
         assert.equal(git(repo, "worktree", "list", "--porcelain").includes(feature), false);
         assert.equal(storage.size, 0);
-        assert.equal(approvals.length, 6);
+        assert.equal(approvals.length, 8);
     } finally {
         await rm(root, { recursive: true, force: true });
     }

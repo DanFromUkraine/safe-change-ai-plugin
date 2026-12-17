@@ -28,11 +28,17 @@ The tool merges the feature branch into the original branch and restores edits t
 
 If the merge conflicts, the tool aborts it and restores saved edits when possible. Report the exact error; do not call `undo` or `rework`, because they require a successful finalization.
 
-After a successful merge, run the review commands returned by the tool from the original project directory:
+After a successful merge, offer these choices and call `safe_change_review` with the user's selected `range`:
 
-- **Review agent changes** shows commits made after preparation.
-- **Review all merged changes** also includes preserved pre-existing edits and other commits included in the merge.
-- **Review original-branch commits during the loop** shows commits made independently on the original branch before the merge.
+- **Agent changes** (`agent`) shows commits made after preparation.
+- **All merged changes** (`all`) also includes preserved pre-existing edits and other commits included in the merge.
+- **Original-branch changes** (`original`) shows commits made independently on the original branch before the merge.
+
+Control Hunk yourself; do not ask the user to copy commands. The tool opens a Ghostty window and reuses it when switching ranges. If Hunk is unavailable, report the error and offer the returned Git fallback. Do not retry a failed launch automatically: a window may already be open.
+
+Tell the user to keep Hunk open, add notes with `c` / `Ctrl+S`, and return to OpenCode with **review ready**. Then call `safe_change_review_feedback` before undo or rework. Capture is best-effort; report failures and stale snapshots explicitly. A closed or disconnected window's uncaptured notes cannot be retrieved by the plugin. Hunk 0.25.0 requires each note to fit within 4096 UTF-8 bytes.
+
+Switching ranges preserves notes, whose older anchors may refer to another diff. The capture range records where feedback was read, not where every note originated. No notes returned does not mean approval; ask the user which outcome they want.
 
 Inspect restored uncommitted edits separately with Git status and the appropriate staged or unstaged diff.
 
