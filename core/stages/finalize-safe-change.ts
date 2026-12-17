@@ -1,31 +1,33 @@
-import { git, takeStash } from "../utils.ts";
+import { gitAt, takeStash } from "../utils.ts";
 import type { FinalizedSafeChange, SafeChange } from "../types.ts";
+import { resolve } from "node:path";
 
 export async function finalizeSafeChange(
     change: SafeChange,
+    directory: string = process.cwd(),
 ): Promise<FinalizedSafeChange> {
-    const repo = git();
-    const feature = repo.at(change.path);
+    const repo = gitAt(directory);
+    const feature = gitAt(resolve(directory, change.path));
 
-    if (await feature.run("status --porcelain --untracked-files=all")) {
+    if (!(await feature.status(["--untracked-files=all"])).isClean()) {
         throw new Error(
             `Feature worktree has uncommitted changes: ${change.path}`,
         );
     }
 
-    const loopEnd = await feature.run("rev-parse HEAD");
+    const loopEnd = await feature.revparse(["HEAD"]);
     const stash = await takeStash(repo, `finalize ${change.featureBranch}`);
 
-    await repo.run("switch", change.originalBranch);
+    await repo.raw(["switch", change.originalBranch]);
 
-    const preMergeHead = await repo.run("rev-parse HEAD");
+    const preMergeHead = await repo.revparse(["HEAD"]);
 
     try {
-        await repo.run("merge --no-edit", change.featureBranch);
+        await repo.merge(["--no-edit", change.featureBranch]);
     } catch (error) {
         let hasConflicts: boolean;
         try {
-            hasConflicts = Boolean(await repo.run("ls-files -u -z"));
+            hasConflicts = Boolean(await repo.raw(["ls-files", "-u", "-z"]));
         } catch {
             // Preserve the original merge error if detection itself fails.
             throw error;
@@ -33,7 +35,7 @@ export async function finalizeSafeChange(
         if (!hasConflicts) throw error;
 
         try {
-            await repo.run("merge --abort");
+            await repo.raw(["merge", "--abort"]);
         } catch (abortError) {
             throw new Error(
                 "Merge conflicted and could not be aborted; " +
@@ -45,7 +47,7 @@ export async function finalizeSafeChange(
 
         if (stash) {
             try {
-                await repo.run("stash apply --index", stash);
+                await repo.stash(["apply", "--index", stash]);
             } catch (restoreError) {
                 throw new Error(
                     `Merge conflicted and was aborted, but ${stash} ` +
@@ -65,7 +67,7 @@ export async function finalizeSafeChange(
 
     if (stash) {
         try {
-            await repo.run("stash apply --index", stash);
+            await repo.stash(["apply", "--index", stash]);
         } catch (error) {
             throw new Error(
                 `Merge completed; ${stash} was retained ` +
@@ -79,6 +81,8 @@ export async function finalizeSafeChange(
         ...change,
         loopEnd,
         preMergeHead,
-        finalHead: await repo.run("rev-parse HEAD"),
+        finalHead: await repo.revparse(["HEAD"]),
+        finalizeStash: stash ? await repo.revparse([stash]) : "",
+        finalizedState: await worktreeFingerprint(repo),
     };
 }

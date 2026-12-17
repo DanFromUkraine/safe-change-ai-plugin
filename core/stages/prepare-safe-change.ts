@@ -1,24 +1,25 @@
 import { git, takeStash } from "../utils.ts";
 import type { SafeChange } from "../types.ts";
+import { resolve } from "node:path";
 
 export async function prepareSafeChange(
     path: string,
     featureBranch: string,
+    directory: string = process.cwd(),
 ): Promise<SafeChange> {
-    const repo = git();
-    const originalBranch = await repo.run("symbolic-ref --short HEAD");
-    const base = await repo.run("rev-parse HEAD");
+    const repo = gitAt(directory);
+    const originalBranch = await repo.raw(["symbolic-ref", "--short", "HEAD"]);
+    const base = await repo.revparse(["HEAD"]);
 
-    await repo.run("worktree add -b", featureBranch, path, base);
+    await repo.raw(["worktree", "add", "-b", featureBranch, path, base]);
 
-    const feature = repo.at(path);
+    const feature = gitAt(resolve(directory, path));
     const stash = await takeStash(repo, `prepare ${featureBranch}`);
 
     if (stash) {
-        await feature.run("stash apply", stash);
-        await feature.run("add -A");
-        await feature.run(
-            "commit -m",
+        await feature.stash(["apply", stash]);
+        await feature.raw(["add", "-A"]);
+        await feature.commit(
             `chore: preserve pre-existing changes on ${featureBranch}`,
         );
     }
@@ -28,6 +29,7 @@ export async function prepareSafeChange(
         featureBranch,
         path,
         base,
-        loopStart: await feature.run("rev-parse HEAD"),
+        loopStart: await feature.revparse(["HEAD"]),
+        prepareStash: stash ? await repo.revparse([stash]) : "",
     };
 }

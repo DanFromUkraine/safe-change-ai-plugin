@@ -1,6 +1,10 @@
 {
   "name": "safe-change-plugin",
   "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "integrations/*"
+  ],
   "description": "",
   "homepage": "https://github.com/DanFromUkraine/safe-change-ai-plugin#readme",
   "bugs": {
@@ -20,7 +24,11 @@
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1"
   },
+  "dependencies": {
+    "simple-git": "^4.3.0"
+  },
   "devDependencies": {
+    "@opencode/plugin": "^2.5.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   }

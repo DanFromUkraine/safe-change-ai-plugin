@@ -1,78 +1,69 @@
-/**
- * Git commands bound to a repository or worktree.
- *
- * `git()` binds commands to the current working directory exposed as `.cwd`.
- * `.at(path)` derives another runner, resolving relative paths against it.
- * Neither function creates directories or changes the process cwd.
- *
- * `.run(mainCommand, ...additionalArgs)` splits `mainCommand` on spaces and
- * appends `additionalArgs` unchanged. Use additional arguments for values that
- * may contain spaces, such as commit messages. Commands run without a shell,
- * return trimmed stdout, and reject on non-zero exits.
- *
- * Example:
- *
- *   const repo = git();
- *   const feature = repo.at("../app-feature");
- *   await repo.run("worktree add -b feat/x ../app-feature HEAD");
- *   await feature.run("status --short");
- *   await feature.run("commit -m", "Implement the feature");
- */
-
-import { randomUUID } from "node:crypto";
-import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { createReadStream } from "node:fs";
+import { lstat, readlink } from "node:fs/promises";
 import { resolve } from "node:path";
-import { promisify } from "node:util";
+import { simpleGit, type SimpleGit } from "simple-git";
 
-const exec = promisify(execFile);
-
-export interface Git {
-    readonly cwd: string;
-    at(path: string): Git;
-    run(mainCommand: string, ...additionalArgs: string[]): Promise<string>;
-}
-
-export function git(): Git {
-    return gitAt(process.cwd());
-}
-
-function gitAt(dir: string): Git {
-    return {
-        cwd: dir,
-
-        at(path) {
-            return gitAt(resolve(dir, path));
-        },
-
-        async run(mainCommand, ...additionalArgs) {
-            const args = mainCommand.split(" ");
-
-            const { stdout } = await exec("git", ["--no-pager", ...args, ...additionalArgs], {
-                cwd: dir,
-                encoding: "utf8",
-                maxBuffer: 16 * 1024 * 1024,
-                env: {
-                    ...process.env,
-                    GIT_TERMINAL_PROMPT: "0",
-                },
-            });
-
-            return stdout.trim();
-        },
-    };
+export function gitAt(dir: string): SimpleGit {
+    return simpleGit({
+        baseDir: dir,
+        trimmed: true,
+        allowEnvironment: [
+            "GIT_TERMINAL_PROMPT",
+            "EDITOR",
+            "VISUAL",
+            "PAGER",
+            "SSH_ASKPASS",
+        ],
+    }).env({ ...process.env, GIT_TERMINAL_PROMPT: "0" });
 }
 
 /**
  * Stashes untracked and tracked changes with a unique message tag.
  * Returns the stash selector, or an empty string if the tree was clean.
  */
-export async function takeStash(repo: Git, label: string): Promise<string> {
+export async function takeStash(repo: SimpleGit, label: string): Promise<string> {
     const id = randomUUID();
 
-    await repo.run(
-        "stash push --include-untracked -m",
+    await repo.stash([
+        "push",
+        "--include-untracked",
+        "-m",
         `safe-change: ${label} (${id})`,
-    );
+    ]);
 
-    return repo.run("stash list --format=%gd", `--grep=${id}`);
+    return repo.raw(["stash", "list", "--format=%gd", `--grep=${id}`]);
+}
+
+/** Snapshot the index, tracked working tree, and non-ignored untracked files. */
+export async function worktreeFingerprint(repo: SimpleGit): Promise<string> {
+    const hash = createHash("sha256");
+    const root = await repo.revparse(["--show-toplevel"]);
+    const atRoot = gitAt(root);
+    const [status, staged, unstaged, untracked] = await Promise.all([
+        atRoot.raw(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+        atRoot.raw(["diff", "--no-ext-diff", "--binary", "--full-index", "--cached", "HEAD"]),
+        atRoot.raw(["diff", "--no-ext-diff", "--binary", "--full-index"]),
+        atRoot.raw(["ls-files", "--others", "--exclude-standard", "-z"]),
+    ]);
+
+    for (const value of [status, staged, unstaged, untracked]) {
+        hash.update(Buffer.byteLength(value).toString() + ":").update(value);
+    }
+
+    for (const path of untracked.split("\0").filter(Boolean)) {
+        const file = resolve(root, path);
+        const stat = await lstat(file);
+        hash.update(path).update("\0").update(stat.mode.toString()).update("\0");
+        if (stat.isSymbolicLink()) {
+            hash.update(await readlink(file));
+        } else if (stat.isFile()) {
+            for await (const chunk of createReadStream(file)) hash.update(chunk);
+        } else {
+            throw new Error(`Cannot fingerprint untracked path: ${file}`);
+        }
+        hash.update("\0");
+    }
+
+    return hash.digest("hex");
 }
