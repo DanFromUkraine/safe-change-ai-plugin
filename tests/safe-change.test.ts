@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import assert from "node:assert/strict";
 import test from "node:test";
-import { prepareSafeChange } from "../core/stages/prepare-safe-change.js";
-import { finalizeSafeChange } from "../core/stages/finalize-safe-change.js";
-import { reworkSafeChange, undoSafeChange } from "../core/stages/undo-safe-change.js";
+import { prepareSafeChange } from "../core/stages/prepare-safe-change.ts";
+import { finalizeSafeChange } from "../core/stages/finalize-safe-change.ts";
+import { reworkSafeChange, undoSafeChange } from "../core/stages/undo-safe-change.ts";
 
 function git(cwd: string, ...args: string[]): string {
     return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

@@ -3,8 +3,8 @@ import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import test from "node:test";
-import { HunkClient } from "../integrations/opencode/dist/integrations/hunk/client.js";
-import { captureFeedback, openReview, planReview } from "../integrations/opencode/dist/integrations/hunk/review.js";
+import { HunkClient } from "../integrations/opencode/dist/core/hunk-integration/client.js";
+import { captureFeedback, openReview, planReview } from "../integrations/opencode/dist/core/hunk-integration/review.js";
 
 const signal = new AbortController().signal;
 const change = { base: "a".repeat(40), loopStart: "b".repeat(40), loopEnd: "c".repeat(40),

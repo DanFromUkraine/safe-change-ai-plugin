@@ -1,13 +1,13 @@
 import { resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
-import { prepareSafeChange } from "../../core/stages/prepare-safe-change.js";
-import { finalizeSafeChange } from "../../core/stages/finalize-safe-change.js";
-import { reworkSafeChange, undoSafeChange } from "../../core/stages/undo-safe-change.js";
-import type { FinalizedSafeChange, SafeChange } from "../../core/types.js";
-import { HunkClient } from "../hunk/client.js";
-import { captureFeedback, gitDiff, openReview, planReview } from "../hunk/review.js";
-import type { ReviewRange, ReviewState, ReviewStore } from "../hunk/types.js";
+import { prepareSafeChange } from "../../core/stages/prepare-safe-change.ts";
+import { finalizeSafeChange } from "../../core/stages/finalize-safe-change.ts";
+import { reworkSafeChange, undoSafeChange } from "../../core/stages/undo-safe-change.ts";
+import type { FinalizedSafeChange, SafeChange } from "../../core/types.ts";
+import { HunkClient } from "../../core/hunk-integration/client.ts";
+import { captureFeedback, gitDiff, openReview, planReview } from "../../core/hunk-integration/review.ts";
+import type { ReviewRange, ReviewState, ReviewStore } from "../../core/hunk-integration/types.ts";
 
 type State =
     | { phase: "prepared"; change: SafeChange }

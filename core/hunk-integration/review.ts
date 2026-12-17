@@ -1,8 +1,8 @@
 // Call under the host's project lock. Review metadata is separate from the Git lifecycle state.
 import { realpath } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
-import type { FinalizedSafeChange } from "../../core/types.js";
-import type { HunkSession, ReviewClient, ReviewPlan, ReviewRange, ReviewState, ReviewStore } from "./types.js";
+import type { FinalizedSafeChange } from "../types.ts";
+import type { HunkSession, ReviewClient, ReviewPlan, ReviewRange, ReviewState, ReviewStore } from "./types.ts";
 
 export function planReview(change: FinalizedSafeChange, range: ReviewRange, cwd: string): ReviewPlan {
     const ranges = {

@@ -3,7 +3,7 @@ import { execFile } from "node:child_process";
 import { access, constants } from "node:fs/promises";
 import { delimiter, resolve } from "node:path";
 import { isDeepStrictEqual } from "node:util";
-import type { HunkSession, ReviewClient, ReviewPlan, UserNote } from "./types.js";
+import type { HunkSession, ReviewClient, ReviewPlan, UserNote } from "./types.ts";
 
 async function executable(name: string): Promise<string> {
     for (const directory of (process.env.PATH ?? "").split(delimiter)) {
