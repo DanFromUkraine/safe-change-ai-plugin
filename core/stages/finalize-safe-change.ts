@@ -1,4 +1,4 @@
-import { gitAt, takeStash } from "../utils.ts";
+import { gitAt, takeStash, worktreeFingerprint } from "../utils.ts";
 import type { FinalizedSafeChange, SafeChange } from "../types.ts";
 import { resolve } from "node:path";
 
