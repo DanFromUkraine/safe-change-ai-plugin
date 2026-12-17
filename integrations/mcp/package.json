@@ -1,0 +1,12 @@
+{
+  "name": "@safe-change/mcp",
+  "version": "0.0.0",
+  "type": "module",
+  "bin": {
+    "safe-change-mcp": "./tools.ts"
+  },
+  "files": [
+    "tools.ts",
+    "SKILL.md"
+  ]
+}

@@ -1,5 +1,5 @@
-import { git, takeStash } from "../utils.js";
-import type { SafeChange } from "../types.js";
+import { git, takeStash } from "../utils.ts";
+import type { SafeChange } from "../types.ts";
 
 export async function prepareSafeChange(
     path: string,

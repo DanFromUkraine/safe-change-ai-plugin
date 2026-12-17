@@ -1,5 +1,5 @@
-import { git, takeStash } from "../utils.js";
-import type { FinalizedSafeChange, SafeChange } from "../types.js";
+import { git, takeStash } from "../utils.ts";
+import type { FinalizedSafeChange, SafeChange } from "../types.ts";
 
 export async function finalizeSafeChange(
     change: SafeChange,

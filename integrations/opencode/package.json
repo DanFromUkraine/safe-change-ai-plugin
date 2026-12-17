@@ -1,0 +1,23 @@
+{
+  "name": "@safe-change/opencode",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": "./dist/integrations/opencode/tools.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "test": "npm run build && node --test ../../tests/opencode-plugin.test.mjs",
+    "prepack": "npm run build"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.5.1",
+    "simple-git": "^4.3.0"
+  }
+}
