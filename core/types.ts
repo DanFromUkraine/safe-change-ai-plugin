@@ -14,3 +14,5 @@ export type FinalizedSafeChange = SafeChange & {
     finalizeStash: string;
     finalizedState: string;
 };
+
+export type Rework = { path: string; branch: string };

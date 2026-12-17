@@ -1,34 +1,6 @@
-import { isAbsolute, relative, resolve, sep } from "node:path";import { gitAt, takeStash, worktreeFingerprint } from "../utils.ts";
-import type { FinalizedSafeChange } from "../types.ts";
-import type { SimpleGit } from "simple-git";
-
-async function stashPaths(repo: SimpleGit, oid: string): Promise<Set<string>> {
-    const tracked = await repo.raw([
-        "diff-tree", "--no-renames", "--no-commit-id", "--name-only",
-        "-r", "-z", `${oid}^1`, oid,
-    ]);
-    let untracked = "";
-    try {
-        untracked = await repo.raw(["ls-tree", "-r", "--name-only", "-z", `${oid}^3`]);
-    } catch {
-        // A stash without untracked files has no third parent.
-    }
-    return new Set((tracked + untracked).split("\0").filter(Boolean));
-}
-
-async function dropStash(repo: SimpleGit, oid: string): Promise<void> {
-    if (!oid) return;
-    const entries = await repo.raw(["stash", "list", "--format=%gd %H"]);
-    const entry = entries.split("\n").find((line) => line.endsWith(` ${oid}`));
-    if (entry) await repo.stash(["drop", entry.split(" ")[0]!]);
-}
-
-type Rework = { path: string; branch: string };
-
-function within(root: string, path: string): boolean {
-    const offset = relative(root, path);
-    return !offset || (offset !== ".." && !offset.startsWith(`..${sep}`) && !isAbsolute(offset));
-}
+import { resolve } from "node:path";
+import { dropStash, gitAt, stashPaths, takeStash, within, worktreeFingerprint } from "../utils.ts";
+import type { FinalizedSafeChange, Rework } from "../types.ts";
 
 /** Move the finalized result to a new branch and worktree before restoring the original checkout. */
 export async function reworkSafeChange(

@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { lstat, readlink } from "node:fs/promises";
-import { resolve } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { simpleGit, type SimpleGit } from "simple-git";
 
 export function gitAt(dir: string): SimpleGit {
@@ -33,6 +33,35 @@ export async function takeStash(repo: SimpleGit, label: string): Promise<string>
     ]);
 
     return repo.raw(["stash", "list", "--format=%gd", `--grep=${id}`]);
+}
+
+/** Paths touched by a stash commit, including its untracked-files parent if present. */
+export async function stashPaths(repo: SimpleGit, oid: string): Promise<Set<string>> {
+    const tracked = await repo.raw([
+        "diff-tree", "--no-renames", "--no-commit-id", "--name-only",
+        "-r", "-z", `${oid}^1`, oid,
+    ]);
+    let untracked = "";
+    try {
+        untracked = await repo.raw(["ls-tree", "-r", "--name-only", "-z", `${oid}^3`]);
+    } catch {
+        // A stash without untracked files has no third parent.
+    }
+    return new Set((tracked + untracked).split("\0").filter(Boolean));
+}
+
+/** Drop a stash by commit id without relying on its current stack position. */
+export async function dropStash(repo: SimpleGit, oid: string): Promise<void> {
+    if (!oid) return;
+    const entries = await repo.raw(["stash", "list", "--format=%gd %H"]);
+    const entry = entries.split("\n").find((line) => line.endsWith(` ${oid}`));
+    if (entry) await repo.stash(["drop", entry.split(" ")[0]!]);
+}
+
+/** Whether path is root itself or lies inside root. */
+export function within(root: string, path: string): boolean {
+    const offset = relative(root, path);
+    return !offset || (offset !== ".." && !offset.startsWith(`..${sep}`) && !isAbsolute(offset));
 }
 
 /** Snapshot the index, tracked working tree, and non-ignored untracked files. */
