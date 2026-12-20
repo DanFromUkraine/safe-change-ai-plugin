@@ -1,17 +1,17 @@
-import { resolve } from "node:path";
 import { realpath } from "node:fs/promises";
+import { join } from "node:path";
 import { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
 import { prepareSafeChange } from "../../core/stages/prepare-safe-change.ts";
 import { finalizeSafeChange } from "../../core/stages/finalize-safe-change.ts";
 import { reworkSafeChange, undoSafeChange } from "../../core/stages/undo-safe-change.ts";
+import { validateName } from "../../core/utils.ts";
 import type { FinalizedSafeChange, SafeChange } from "../../core/types.ts";
 import { HunkClient } from "../../core/hunk-integration/client.ts";
 import { captureFeedback, gitDiff, openReview, planReview } from "../../core/hunk-integration/review.ts";
 import type { ReviewState, ReviewStore } from "../../core/hunk-integration/types.ts";
 
 const changeInput = Schema.Struct({
-    path: Schema.String.check(Schema.isMinLength(1)),
     branch: Schema.String.check(Schema.isMinLength(1)),
 });
 
@@ -55,13 +55,14 @@ export default Plugin.define({
 
             editor.add({
                 name: "prepare",
-                description: "Create a feature worktree and branch; commit existing edits there. Call before making the code change.",
+                description: "Create a feature branch in _stored_changes and commit existing edits there. Call before making the code change.",
                 input: changeInput,
                 options: { namespace: "safe_change", codemode: false },
                 execute: (input, call) => exclusive(key, async () => {
                     if (await state()) throw new Error("A safe change is already active for this project");
-                    const { path, branch } = input;
-                    const destination = resolve(directory, path);
+                    const { branch } = input;
+                    validateName(branch);
+                    const destination = join(directory, "_stored_changes", `${branch}-worktree`);
                     await ctx.permission.assert({
                         sessionID: call.sessionID,
                         agent: call.agent,
@@ -69,7 +70,7 @@ export default Plugin.define({
                         action: "edit",
                         resources: [directory, destination],
                     });
-                    const change = await prepareSafeChange(destination, branch, directory);
+                    const change = await prepareSafeChange(branch, directory);
                     await ctx.storage.set(key, { phase: "prepared", change });
                     return {
                         content: `Prepared ${branch} at ${destination}. Make and commit the code change in that worktree, then call safe_change_finalize.`,
@@ -178,14 +179,15 @@ export default Plugin.define({
 
             editor.add({
                 name: "rework",
-                description: "Restore the original branch to its pre-merge state and keep the merged result in a new branch and worktree for rework.",
+                description: "Restore the original branch to its pre-merge state and keep the merged result in a new branch and worktree under _stored_changes.",
                 input: changeInput,
                 options: { namespace: "safe_change", codemode: false },
                 execute: (input, call) => exclusive(key, async () => {
                     const current = await state();
                     if (current?.phase !== "finalized") throw new Error("No finalized safe change for this project");
-                    const { path, branch } = input;
-                    const destination = resolve(directory, path);
+                    const { branch } = input;
+                    validateName(branch);
+                    const destination = join(directory, "_stored_changes", `${branch}-worktree`);
                     await ctx.permission.assert({
                         sessionID: call.sessionID,
                         agent: call.agent,
@@ -193,7 +195,7 @@ export default Plugin.define({
                         action: "edit",
                         resources: [directory, current.change.path, destination],
                     });
-                    await reworkSafeChange(current.change, destination, branch, directory);
+                    await reworkSafeChange(current.change, branch, directory);
                     await ctx.storage.remove(key);
                     await ctx.storage.remove(reviewKey);
                     return {

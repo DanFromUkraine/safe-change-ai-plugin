@@ -13,10 +13,9 @@ The plugin tracks one safe change per project. Do not run its lifecycle tools co
 
 Before making any task edits, call `safe_change_prepare` with:
 
-- `path`: a new worktree path, absolute or relative to the project root. Prefer a location outside the current checkout.
-- `branch`: a new feature branch name.
+- `branch`: a new feature branch name usable as one directory name (no `/` or `\`).
 
-The tool creates the branch and worktree. Any pre-existing tracked or untracked edits are preserved in a commit in the feature worktree; do not describe that commit as part of the agent's work.
+The tool creates the branch and worktree under `_stored_changes/<branch>-worktree` in the project root. This directory is ignored locally by Git. Any pre-existing tracked or untracked edits are preserved in a commit in the feature worktree; do not describe that commit as part of the agent's work.
 
 After preparation, work only in the returned feature worktree. Implement and test the requested change there, then commit all task changes. Do not edit or merge into the original checkout during this loop.
 
@@ -48,6 +47,6 @@ Follow the user's requested outcome; never use `undo` or `rework` as routine cle
 
 - **Keep:** make no further lifecycle call. Leave the merged result untouched.
 - **Undo:** call `safe_change_undo` with `{}` to remove the finalized agent change, restore the original checkout to its pre-merge state, and remove the original feature branch and worktree.
-- **Rework:** call `safe_change_rework` with a new `path` and new `branch`. The path must be outside both the original and feature worktrees. This restores the original branch to its pre-merge state while preserving the merged result in the new branch and worktree. Continue rework at the returned location.
+- **Rework:** call `safe_change_rework` with a new `branch`. This restores the original branch to its pre-merge state while preserving the merged result in a new worktree under `_stored_changes`. Continue rework at the returned location.
 
 Call `undo` or `rework` only after finalization and before changing either checkout. Both operations refuse to proceed if the original or feature checkout has changed or if saved edits cannot be restored safely. On refusal, preserve the repository state and report the exact error instead of forcing a reset, worktree removal, or stash operation.

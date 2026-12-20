@@ -15,7 +15,7 @@ function git(cwd: string, ...args: string[]): string {
 async function fixture(run: (repo: string, feature: string) => Promise<void>): Promise<void> {
     const root = await mkdtemp(join(tmpdir(), "safe-change-"));
     const repo = join(root, "repo");
-    const feature = join(root, "feature");
+    const feature = join(repo, "_stored_changes", "agent-worktree");
     const previous = process.cwd();
     try {
         await mkdir(repo);
@@ -41,8 +41,10 @@ test("prepare commits existing edits; finalize merges the agent change and resto
         await writeFile(join(repo, "before.txt"), "untracked before\n");
         const base = git(repo, "rev-parse", "HEAD");
 
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         assert.equal(change.base, base);
+        assert.equal(change.path, feature);
+        assert.equal(git(repo, "check-ignore", "_stored_changes"), "_stored_changes");
         assert.equal(git(repo, "status", "--porcelain"), "");
         assert.equal(git(feature, "branch", "--show-current"), "agent");
         assert.equal(git(feature, "status", "--porcelain"), "");
@@ -81,9 +83,29 @@ test("prepare commits existing edits; finalize merges the agent change and resto
     });
 });
 
+test("prepare refuses an occupied worktree directory without replacing its contents", async () => {
+    await fixture(async (repo, feature) => {
+        await mkdir(join(repo, "_stored_changes"));
+        await mkdir(feature);
+        await writeFile(join(feature, "keep.txt"), "keep\n");
+        await assert.rejects(prepareSafeChange("agent"), /already exists/);
+        assert.equal(await readFile(join(feature, "keep.txt"), "utf8"), "keep\n");
+        assert.equal(git(repo, "branch", "--list", "agent"), "");
+    });
+});
+
+test("prepare rejects branch names that cannot be one safe directory name", async () => {
+    await fixture(async (repo) => {
+        for (const branch of ["feature/topic", "feature\\topic", "feature:topic", "name.", ""]) {
+            await assert.rejects(prepareSafeChange(branch), /Invalid worktree branch name/);
+        }
+        assert.equal(git(repo, "worktree", "list", "--porcelain").includes("_stored_changes"), false);
+    });
+});
+
 test("finalize aborts a conflicting merge and restores pending original edits", async () => {
     await fixture(async (repo, feature) => {
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "base.txt"), "agent\n");
         git(feature, "add", "base.txt");
         git(feature, "commit", "-m", "agent change");
@@ -107,7 +129,7 @@ test("finalize aborts a conflicting merge and restores pending original edits", 
 
 test("undo removes a merged feature and keeps original branch commits", async () => {
     await fixture(async (repo, feature) => {
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -133,7 +155,7 @@ test("undo restores both saved sets of user edits, including staged and untracke
         git(repo, "add", "before.txt");
         await writeFile(join(repo, "before-untracked.txt"), "untracked before\n");
         const base = git(repo, "rev-parse", "HEAD");
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -161,7 +183,7 @@ test("undo restores both saved sets of user edits, including staged and untracke
 
 test("undo refuses to overwrite edits made after finalize", async () => {
     await fixture(async (repo, feature) => {
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -177,7 +199,7 @@ test("undo refuses to overwrite edits made after finalize", async () => {
 
 test("undo refuses to delete a feature worktree with new changes", async () => {
     await fixture(async (repo, feature) => {
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -196,7 +218,7 @@ test("undo refuses overlapping saved edits before changing the repository", asyn
         git(repo, "add", "base.txt");
         git(repo, "commit", "-m", "lines to edit");
         await writeFile(join(repo, "base.txt"), "changed before\nmiddle\nlast\n");
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -216,7 +238,7 @@ test("undo restores staged and unstaged changes to tracked files", async () => {
         await writeFile(join(repo, "base.txt"), "first\nsecond\n");
         git(repo, "add", "base.txt");
         await writeFile(join(repo, "base.txt"), "first\nsecond unstaged\n");
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -240,7 +262,7 @@ test("undo restores staged and unstaged changes to tracked files", async () => {
 
 test("undo restores edits saved only during finalize", async () => {
     await fixture(async (repo, feature) => {
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -258,7 +280,7 @@ test("undo restores edits saved only during finalize", async () => {
 
 test("undo refuses when the original branch has advanced", async () => {
     await fixture(async (repo, feature) => {
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -280,7 +302,7 @@ test("undo leaves unrelated stash entries untouched", async () => {
         git(repo, "stash", "push", "--include-untracked", "-m", "unrelated");
         const existing = git(repo, "rev-parse", "stash@{0}");
 
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -298,7 +320,7 @@ test("undo refuses when saved edits overlap later original commits", async () =>
         git(repo, "add", "base.txt");
         git(repo, "commit", "-m", "long file");
         await writeFile(join(repo, "base.txt"), ["before\n", ...lines.slice(1)].join(""));
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -315,11 +337,11 @@ test("undo refuses when saved edits overlap later original commits", async () =>
 
 test("rework preserves the merged result in a new branch and restores original edits", async () => {
     await fixture(async (repo, feature) => {
-        const rework = join(repo, "..", "rework");
+        const rework = join(repo, "_stored_changes", "needs-rework-worktree");
         await writeFile(join(repo, "before.txt"), "staged before\n");
         git(repo, "add", "before.txt");
         await writeFile(join(repo, "before-untracked.txt"), "untracked before\n");
-        const change = await prepareSafeChange(feature, "agent");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
@@ -332,7 +354,7 @@ test("rework preserves the merged result in a new branch and restores original e
         await writeFile(join(repo, "pending-untracked.txt"), "untracked during\n");
 
         const finalized = await finalizeSafeChange(change);
-        assert.equal(await reworkSafeChange(finalized, rework, "needs-rework"), rework);
+        assert.equal(await reworkSafeChange(finalized, "needs-rework"), rework);
 
         assert.equal(git(repo, "rev-parse", "HEAD"), preMergeHead);
         assert.equal(git(repo, "branch", "--show-current"), "main");
@@ -356,27 +378,26 @@ test("rework preserves the merged result in a new branch and restores original e
 
 test("rework refuses an occupied branch or changed worktree without resetting original", async () => {
     await fixture(async (repo, feature) => {
-        const rework = join(repo, "..", "rework");
-        const change = await prepareSafeChange(feature, "agent");
+        const rework = join(repo, "_stored_changes", "needs-rework-worktree");
+        const change = await prepareSafeChange("agent");
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change");
         const finalized = await finalizeSafeChange(change);
 
-        await assert.rejects(reworkSafeChange(finalized, rework, "main"));
+        await assert.rejects(reworkSafeChange(finalized, "main"));
+        await assert.rejects(reworkSafeChange(finalized, "feature/topic"), /Invalid worktree branch name/);
         assert.equal(git(repo, "rev-parse", "HEAD"), finalized.finalHead);
-        await assert.rejects(reworkSafeChange(finalized, join(repo, "nested"), "needs-rework"),
-            /outside the original and feature worktrees/);
         git(repo, "branch", "occupied");
-        await assert.rejects(reworkSafeChange(finalized, rework, "occupied"));
+        await assert.rejects(reworkSafeChange(finalized, "occupied"));
         assert.equal(git(repo, "worktree", "list", "--porcelain").includes(rework), false);
         await mkdir(rework);
         await writeFile(join(rework, "keep.txt"), "keep\n");
-        await assert.rejects(reworkSafeChange(finalized, rework, "needs-rework"));
+        await assert.rejects(reworkSafeChange(finalized, "needs-rework"), /already exists/);
         assert.equal(await readFile(join(rework, "keep.txt"), "utf8"), "keep\n");
         assert.equal(git(repo, "branch", "--list", "needs-rework"), "");
         await writeFile(join(feature, "later.txt"), "keep\n");
-        await assert.rejects(reworkSafeChange(finalized, rework, "needs-rework"),
+        await assert.rejects(reworkSafeChange(finalized, "needs-rework"),
             /Feature worktree changed/);
         assert.equal(git(repo, "rev-parse", "HEAD"), finalized.finalHead);
         assert.equal(git(repo, "branch", "--list", "needs-rework"), "");

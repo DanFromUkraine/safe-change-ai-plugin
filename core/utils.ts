@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, readlink } from "node:fs/promises";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { lstat, mkdir, open, readlink } from "node:fs/promises";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { simpleGit, type SimpleGit } from "simple-git";
 
 export function gitAt(dir: string): SimpleGit {
@@ -16,6 +16,54 @@ export function gitAt(dir: string): SimpleGit {
             "SSH_ASKPASS",
         ],
     }).env({ ...process.env, GIT_TERMINAL_PROMPT: "0" });
+}
+
+export function validateName(name: string): void {
+    if (!name || name === "." || name === ".." || /[<>:"/\\|?*\x00-\x1f]/.test(name) || /[. ]$/.test(name)) {
+        throw new Error(`Invalid worktree branch name: ${name}`);
+    }
+}
+
+/** Create a branch in a locally ignored worktree without replacing an occupied directory. */
+export async function createStoredWorktree(
+    directory: string,
+    branch: string,
+    startPoint: string,
+): Promise<string> {
+    validateName(branch);
+    const repo = gitAt(directory);
+    const storageDir = join(resolve(directory), "_stored_changes");
+    const path = join(storageDir, `${branch}-worktree`);
+    if (await repo.raw(["ls-files", "--", "_stored_changes"])) {
+        throw new Error("_stored_changes contains tracked files; refusing to hide them");
+    }
+    await mkdir(storageDir, { recursive: true });
+    const storageStat = await lstat(storageDir);
+    if (!storageStat.isDirectory() || storageStat.isSymbolicLink()) {
+        throw new Error("_stored_changes must be a real directory in the project root");
+    }
+    let occupied = true;
+    try {
+        await lstat(path);
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+        occupied = false;
+    }
+    if (occupied) throw new Error(`Worktree path already exists: ${path}`);
+
+    const commonDir = resolve(directory, await repo.revparse(["--path-format=absolute", "--git-common-dir"]));
+    const excludePath = join(commonDir, "info", "exclude");
+    await mkdir(join(commonDir, "info"), { recursive: true });
+    const exclude = await open(excludePath, "a+");
+    try {
+        if (!(await exclude.readFile("utf8")).split(/\r?\n/).includes("/_stored_changes/")) {
+            await exclude.appendFile("\n/_stored_changes/\n");
+        }
+    } finally {
+        await exclude.close();
+    }
+    await repo.raw(["worktree", "add", "-b", branch, path, startPoint]);
+    return path;
 }
 
 /**

@@ -44,7 +44,7 @@ Add the published package to your global `~/.config/opencode/opencode.jsonc` (or
 }
 ```
 
-Ask OpenCode to call `safe_change_prepare` with a worktree `path` and a new `branch`, make and commit the change in the returned worktree, then call `safe_change_finalize`. The agent then offers three Hunk reviews and controls the window for you:
+Ask OpenCode to call `safe_change_prepare` with a new `branch` (a single directory name; no `/` or `\`). The worktree is created under `_stored_changes/<branch>-worktree` in the project root and ignored locally by Git. Make and commit the change there, then call `safe_change_finalize`. The agent then offers three Hunk reviews and controls the window for you:
 
 | Choice | Agent tool call | Shows |
 | --- | --- | --- |
@@ -62,6 +62,6 @@ After review, choose an outcome:
 
 - **Keep:** leave the merged result as it is.
 - `safe_change_undo` removes the merged change and the original feature worktree.
-- `safe_change_rework` takes a new `path` (outside the existing worktrees) and a new `branch`; it restores the original branch to its pre-merge state while keeping the merged result at that path for further work. It returns the new worktree location. The original feature worktree is removed.
+- `safe_change_rework` takes a new `branch`; it restores the original branch to its pre-merge state while keeping the merged result in a new worktree under `_stored_changes`. It returns the new worktree location. The original feature worktree is removed.
 
 Both operations refuse to run if either checkout has changed since finalization. Only one change at a time is tracked per project. The rework branch starts at the merged commit, so it also includes any pre-existing edits committed during `prepare` and other original-branch commits made before the merge.

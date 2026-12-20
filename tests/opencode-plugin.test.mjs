@@ -15,7 +15,7 @@ function git(cwd, ...args) {
 test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside the repository", async () => {
     const root = await mkdtemp(join(tmpdir(), "safe-change-opencode-"));
     const repo = join(root, "repo");
-    const feature = join(root, "feature");
+    const feature = join(repo, "_stored_changes", "agent-worktree");
     const storage = new Map();
     const tools = new Map();
     const approvals = [];
@@ -49,12 +49,12 @@ test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside 
         assert.deepEqual([...tools.keys()], ["prepare", "finalize", "review", "review_feedback", "undo", "rework"]);
         await assert.rejects(tools.get("review").execute({ range: "agent" }, call), /No finalized safe change/);
 
-        const preparing = tools.get("prepare").execute({ path: feature, branch: "agent" }, call);
-        await assert.rejects(tools.get("prepare").execute({ path: join(root, "other"), branch: "other" }, call),
+        const preparing = tools.get("prepare").execute({ branch: "agent" }, call);
+        await assert.rejects(tools.get("prepare").execute({ branch: "other" }, call),
             /operation is already running/);
         await preparing;
         assert.equal(git(feature, "branch", "--show-current"), "agent");
-        await assert.rejects(tools.get("prepare").execute({ path: feature, branch: "other" }, call),
+        await assert.rejects(tools.get("prepare").execute({ branch: "other" }, call),
             /already active/);
         await writeFile(join(feature, "agent.txt"), "agent\n");
         git(feature, "add", "agent.txt");
@@ -81,23 +81,25 @@ test("the OpenCode plugin prepares, finalizes, undoes, and reworks from outside 
         assert.equal(storage.size, 0);
 
         await assert.rejects(tools.get("rework").execute({
-            path: join(root, "rework"), branch: "needs-rework",
+            branch: "needs-rework",
         }, call), /No finalized safe change/);
-        await tools.get("prepare").execute({ path: feature, branch: "agent" }, call);
+        await tools.get("prepare").execute({ branch: "agent" }, call);
+        assert.equal((await readFile(join(repo, ".git", "info", "exclude"), "utf8"))
+            .split("/_stored_changes/").length - 1, 1);
         await writeFile(join(feature, "agent.txt"), "agent for rework\n");
         git(feature, "add", "agent.txt");
         git(feature, "commit", "-m", "agent change for rework");
         await tools.get("finalize").execute({}, call);
         storage.set(`review:${repo}`, { sessionId: "test-review" });
-        const rework = join(root, "rework");
+        const rework = join(repo, "_stored_changes", "needs-rework-worktree");
         await writeFile(join(feature, "dirty.txt"), "pending\n");
         await assert.rejects(tools.get("rework").execute({
-            path: rework, branch: "needs-rework",
+            branch: "needs-rework",
         }, call), /changed|dirty/i);
         assert.equal(storage.get(`review:${repo}`).sessionId, "test-review");
         await rm(join(feature, "dirty.txt"));
         const resultRework = await tools.get("rework").execute({
-            path: rework, branch: "needs-rework",
+            branch: "needs-rework",
         }, call);
         assert.match(resultRework.content, /needs-rework/);
         assert.match(resultRework.content, /rework/);

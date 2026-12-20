@@ -1,9 +1,7 @@
-import { gitAt, takeStash } from "../utils.ts";
+import { createStoredWorktree, gitAt, takeStash } from "../utils.ts";
 import type { SafeChange } from "../types.ts";
-import { resolve } from "node:path";
 
 export async function prepareSafeChange(
-    path: string,
     featureBranch: string,
     directory: string = process.cwd(),
 ): Promise<SafeChange> {
@@ -11,9 +9,9 @@ export async function prepareSafeChange(
     const originalBranch = await repo.raw(["symbolic-ref", "--short", "HEAD"]);
     const base = await repo.revparse(["HEAD"]);
 
-    await repo.raw(["worktree", "add", "-b", featureBranch, path, base]);
+    const path = await createStoredWorktree(directory, featureBranch, base);
 
-    const feature = gitAt(resolve(directory, path));
+    const feature = gitAt(path);
     const stash = await takeStash(repo, `prepare ${featureBranch}`);
 
     if (stash) {

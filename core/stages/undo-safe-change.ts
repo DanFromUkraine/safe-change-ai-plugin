@@ -1,19 +1,15 @@
-import { resolve } from "node:path";
-import { dropStash, gitAt, stashPaths, takeStash, within, worktreeFingerprint } from "../utils.ts";
+import { join, resolve } from "node:path";
+import { createStoredWorktree, dropStash, gitAt, stashPaths, takeStash, validateName, worktreeFingerprint } from "../utils.ts";
 import type { FinalizedSafeChange, Rework } from "../types.ts";
 
 /** Move the finalized result to a new branch and worktree before restoring the original checkout. */
 export async function reworkSafeChange(
     change: FinalizedSafeChange,
-    path: string,
     branch: string,
     directory: string = process.cwd(),
 ): Promise<string> {
-    const destination = resolve(directory, path);
-    if (within(resolve(directory), destination) ||
-        within(resolve(directory, change.path), destination)) {
-        throw new Error("Rework worktree must be outside the original and feature worktrees");
-    }
+    validateName(branch);
+    const destination = join(resolve(directory), "_stored_changes", `${branch}-worktree`);
     if (branch === change.originalBranch || branch === change.featureBranch) {
         throw new Error("Rework branch must be a new branch");
     }
@@ -88,20 +84,7 @@ async function rollbackSafeChange(
 
     // Keep the merged result reachable before moving the original branch.
     if (rework) {
-        await repo.raw(["worktree", "add", "--detach", rework.path, change.finalHead]);
-        try {
-            await gitAt(rework.path).raw(["switch", "-c", rework.branch]);
-        } catch (error) {
-            try {
-                await repo.raw(["worktree", "remove", rework.path]);
-            } catch (cleanupError) {
-                throw new Error(
-                    `Could not create rework branch; inspect the worktree at ${rework.path}`,
-                    { cause: cleanupError },
-                );
-            }
-            throw error;
-        }
+        await createStoredWorktree(directory, rework.branch, change.finalHead);
     }
 
     // Keep an extra backup until the original edits have been restored.
