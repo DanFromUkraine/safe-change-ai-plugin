@@ -5,7 +5,7 @@ description: Isolate, merge, review, undo, or rework an agent code change with t
 
 # Safe Change for OpenCode
 
-Use this skill with OpenCode V2 when the `@safe-change/opencode` plugin is loaded and a code change should be isolated in a Git worktree. Use the `safe_change_*` tools for lifecycle operations instead of manually reproducing their worktree, stash, merge, or rollback steps.
+Use this skill with OpenCode V2 when the `safe-change-plugin` plugin is loaded and a code change should be isolated in a Git worktree. Use the `safe_change_*` tools for lifecycle operations instead of manually reproducing their worktree, stash, merge, or rollback steps.
 
 The plugin tracks one safe change per project. Do not run its lifecycle tools concurrently or prepare a second change while one is active.
 

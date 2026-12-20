@@ -1,10 +1,6 @@
 {
   "name": "safe-change-plugin",
   "version": "1.0.0",
-  "private": true,
-  "workspaces": [
-    "integrations/*"
-  ],
   "description": "",
   "homepage": "https://github.com/DanFromUkraine/safe-change-ai-plugin#readme",
   "bugs": {
@@ -16,19 +12,40 @@
   },
   "license": "ISC",
   "author": "",
-  "type": "commonjs",
-  "main": "index.js",
+  "type": "module",
+  "exports": {
+    ".": "./dist/integrations/opencode/tools.js"
+  },
+  "files": [
+    "dist",
+    "integrations/*/SKILL.md",
+    "integrations/*/tools.ts"
+  ],
+  "bin": {
+    "safe-change": "./integrations/cli/tools.ts",
+    "safe-change-mcp": "./integrations/mcp/tools.ts"
+  },
+  "keywords": [
+    "pi-package"
+  ],
+  "pi": {
+    "extensions": [
+      "./integrations/pi/tools.ts"
+    ]
+  },
   "directories": {
     "test": "tests"
   },
   "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "build": "tsc -p integrations/opencode/tsconfig.build.json",
+    "test": "npm run build && node --test tests/opencode-plugin.test.mjs tests/hunk.test.mjs",
+    "prepack": "npm run build"
   },
   "dependencies": {
+    "@opencode/plugin": "^2.5.1",
     "simple-git": "^4.3.0"
   },
   "devDependencies": {
-    "@opencode/plugin": "^2.5.1",
     "@types/node": "^26.6.12",
     "typescript": "^7.0.2"
   }

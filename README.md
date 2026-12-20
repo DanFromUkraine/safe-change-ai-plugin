@@ -25,22 +25,22 @@ In the result, user should receive:
 
 ## OpenCode plugin
 
-The `@safe-change/opencode` package is a server plugin for OpenCode V2. From this repository:
+The `safe-change-plugin` package contains all integrations, including the server plugin for OpenCode V2. From this repository:
 
 ```sh
 npm install
-npm test --workspace @safe-change/opencode
-npm publish --workspace @safe-change/opencode
+npm test
+npm publish
 ```
 
-Publishing requires access to the `@safe-change` npm scope. If it is not yours, change the name in `integrations/opencode/package.json` before publishing. The package builds its JavaScript and includes the required core code when packed.
+The package builds its JavaScript and includes the required core code when packed. All integrations share the same dependencies, even if a particular integration does not use them.
 
 Add the published package to your global `~/.config/opencode/opencode.jsonc` (or a project's `opencode.jsonc`):
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
-  "plugins": ["@safe-change/opencode@0.1.0"]
+  "plugins": ["safe-change-plugin@1.0.0"]
 }
 ```
 

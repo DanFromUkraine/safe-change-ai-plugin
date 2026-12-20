@@ -1,9 +1,0 @@
-{
-  "name": "@safe-change/claude",
-  "version": "0.0.0",
-  "files": [
-    ".claude-plugin",
-    "hooks",
-    "skills"
-  ]
-}

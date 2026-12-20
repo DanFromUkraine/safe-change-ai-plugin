@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 
 const { default: plugin } = await import(process.env.SAFE_CHANGE_PLUGIN_ENTRY ??
-    "../integrations/opencode/dist/integrations/opencode/tools.js");
+    "../dist/integrations/opencode/tools.js");
 
 function git(cwd, ...args) {
     return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();

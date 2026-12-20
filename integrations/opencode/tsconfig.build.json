@@ -4,7 +4,7 @@
     "module": "esnext",
     "moduleResolution": "bundler",
     "rootDir": "../..",
-    "outDir": "dist",
+    "outDir": "../../dist",
     "noEmit": false,
     "rewriteRelativeImportExtensions": true,
     "sourceMap": false,
