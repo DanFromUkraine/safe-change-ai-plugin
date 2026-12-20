@@ -16,3 +16,7 @@ export type FinalizedSafeChange = SafeChange & {
 };
 
 export type Rework = { path: string; branch: string };
+
+export type SafeChangeState =
+    | { phase: "prepared"; change: SafeChange }
+    | { phase: "finalized"; change: FinalizedSafeChange };

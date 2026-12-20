@@ -1,12 +1,12 @@
 import { realpath } from "node:fs/promises";
-import { join } from "node:path";
 import { Plugin } from "@opencode/plugin";
 import { Schema } from "effect";
-import { prepareSafeChange } from "../../core/stages/prepare-safe-change.ts";
-import { finalizeSafeChange } from "../../core/stages/finalize-safe-change.ts";
-import { reworkSafeChange, undoSafeChange } from "../../core/stages/undo-safe-change.ts";
-import { validateName } from "../../core/utils.ts";
-import type { FinalizedSafeChange, SafeChange } from "../../core/types.ts";
+import { Git } from "../../core/git.ts";
+import { prepare } from "../../core/stages/prepare.ts";
+import { finalize } from "../../core/stages/finalize.ts";
+import { undo } from "../../core/stages/undo.ts";
+import { rework } from "../../core/stages/rework.ts";
+import type { SafeChangeState } from "../../core/types.ts";
 import { HunkClient } from "../../core/hunk-integration/client.ts";
 import { captureFeedback, gitDiff, openReview, planReview } from "../../core/hunk-integration/review.ts";
 import type { ReviewState, ReviewStore } from "../../core/hunk-integration/types.ts";
@@ -18,10 +18,6 @@ const changeInput = Schema.Struct({
 const reviewInput = Schema.Struct({
     range: Schema.Literals(["agent", "all", "original"]),
 });
-
-type State =
-    | { phase: "prepared"; change: SafeChange }
-    | { phase: "finalized"; change: FinalizedSafeChange };
 
 const active = new Set<string>();
 
@@ -38,10 +34,10 @@ async function exclusive<T>(key: string, operation: () => Promise<T>): Promise<T
 export default Plugin.define({
     id: "safe-change",
     async setup(ctx) {
-        const directory = await realpath(ctx.location.project.canonical);
+        const directory = await realpath((await Git.current()).original.directory);
         const key = `change:${directory}`;
         const reviewKey = `review:${directory}`;
-        const state = async () => await ctx.storage.get(key) as State | undefined;
+        const state = async () => await ctx.storage.get(key) as SafeChangeState | undefined;
         const reviewStore: ReviewStore = {
             get: async () => await ctx.storage.get(reviewKey) as ReviewState | undefined,
             set: async (review) => { await ctx.storage.set(reviewKey, review); },
@@ -61,8 +57,8 @@ export default Plugin.define({
                 execute: (input, call) => exclusive(key, async () => {
                     if (await state()) throw new Error("A safe change is already active for this project");
                     const { branch } = input;
-                    validateName(branch);
-                    const destination = join(directory, "_stored_changes", `${branch}-worktree`);
+                    const git = await Git.current();
+                    const destination = git.storedWorktreePath(branch);
                     await ctx.permission.assert({
                         sessionID: call.sessionID,
                         agent: call.agent,
@@ -70,8 +66,8 @@ export default Plugin.define({
                         action: "edit",
                         resources: [directory, destination],
                     });
-                    const change = await prepareSafeChange(branch, directory);
-                    await ctx.storage.set(key, { phase: "prepared", change });
+                    const next: SafeChangeState = { phase: "prepared", change: await prepare(branch) };
+                    await ctx.storage.set(key, next);
                     return {
                         content: `Prepared ${branch} at ${destination}. Make and commit the code change in that worktree, then call safe_change_finalize.`,
                     };
@@ -93,8 +89,9 @@ export default Plugin.define({
                         action: "edit",
                         resources: [directory, current.change.path],
                     });
-                    const change = await finalizeSafeChange(current.change, directory);
-                    await ctx.storage.set(key, { phase: "finalized", change });
+                    const next: SafeChangeState = { phase: "finalized", change: await finalize(current.change.featureBranch) };
+                    await ctx.storage.set(key, next);
+                    const { change } = next;
                     return {
                         content: [
                             `Merged ${change.featureBranch} into ${change.originalBranch} in ${directory}.`,
@@ -106,7 +103,7 @@ export default Plugin.define({
                             `Review agent changes: ${gitDiff(planReview(change, "agent", directory))}`,
                             `Review all merged changes: ${gitDiff(planReview(change, "all", directory))}`,
                             `Review original-branch commits during the loop: ${gitDiff(planReview(change, "original", directory))}`,
-                            "These reviews exclude restored uncommitted edits. The user can also keep the result, ask for safe_change_undo, or request safe_change_rework with a new branch and worktree.",
+                            "These reviews exclude restored uncommitted edits. The user can also keep the result, ask for safe_change_undo, or call safe_change_rework with the feature branch to preserve the result in its derived rework worktree.",
                         ].join("\n"),
                     };
                 }),
@@ -170,7 +167,7 @@ export default Plugin.define({
                         action: "edit",
                         resources: [directory, current.change.path],
                     });
-                    await undoSafeChange(current.change, directory);
+                    await undo(current.change.featureBranch);
                     await ctx.storage.remove(key);
                     await ctx.storage.remove(reviewKey);
                     return { content: `Removed the agent change; ${directory} is back at its pre-merge state. Any open Hunk window is no longer an active plugin review.` };
@@ -179,15 +176,17 @@ export default Plugin.define({
 
             editor.add({
                 name: "rework",
-                description: "Restore the original branch to its pre-merge state and keep the merged result in a new branch and worktree under _stored_changes.",
+                description: "Pass the active feature branch; restore the original and preserve the merged result in its derived rework worktree under _stored_changes.",
                 input: changeInput,
                 options: { namespace: "safe_change", codemode: false },
                 execute: (input, call) => exclusive(key, async () => {
                     const current = await state();
                     if (current?.phase !== "finalized") throw new Error("No finalized safe change for this project");
                     const { branch } = input;
-                    validateName(branch);
-                    const destination = join(directory, "_stored_changes", `${branch}-worktree`);
+                    if (branch !== current.change.featureBranch) {
+                        throw new Error("Rework requires the active feature branch");
+                    }
+                    const destination = (await Git.current()).storedWorktreePath(`${branch}-rework`);
                     await ctx.permission.assert({
                         sessionID: call.sessionID,
                         agent: call.agent,
@@ -195,11 +194,11 @@ export default Plugin.define({
                         action: "edit",
                         resources: [directory, current.change.path, destination],
                     });
-                    await reworkSafeChange(current.change, branch, directory);
+                    await rework(branch);
                     await ctx.storage.remove(key);
                     await ctx.storage.remove(reviewKey);
                     return {
-                        content: `Restored ${current.change.originalBranch} to its pre-merge state in ${directory}. The merged result is preserved for rework on branch ${branch} at ${destination}. Any open Hunk window is no longer an active plugin review.`,
+                        content: `Restored ${current.change.originalBranch} to its pre-merge state in ${directory}. The merged result is preserved for rework on branch ${branch}-rework at ${destination}. Any open Hunk window is no longer an active plugin review.`,
                     };
                 }),
             });

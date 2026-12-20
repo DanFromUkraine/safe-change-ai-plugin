@@ -1,38 +1,16 @@
-import { join, resolve } from "node:path";
-import { createStoredWorktree, dropStash, gitAt, stashPaths, takeStash, validateName, worktreeFingerprint } from "../utils.ts";
-import type { FinalizedSafeChange, Rework } from "../types.ts";
+import { resolve } from "node:path";
+import { Git } from "./git.ts";
+import type { FinalizedSafeChange, Rework } from "./types.ts";
 
-/** Move the finalized result to a new branch and worktree before restoring the original checkout. */
-export async function reworkSafeChange(
+/** Shared guarded rollback for undo and rework. */
+export async function rollback(
+    git: Git,
     change: FinalizedSafeChange,
-    branch: string,
-    directory: string = process.cwd(),
-): Promise<string> {
-    validateName(branch);
-    const destination = join(resolve(directory), "_stored_changes", `${branch}-worktree`);
-    if (branch === change.originalBranch || branch === change.featureBranch) {
-        throw new Error("Rework branch must be a new branch");
-    }
-    await rollbackSafeChange(change, directory, { path: destination, branch });
-    return destination;
-}
-
-/** Remove the finalized change and its worktree, restoring the user's saved edits. */
-export async function undoSafeChange(
-    change: FinalizedSafeChange,
-    directory: string = process.cwd(),
-): Promise<void> {
-    await rollbackSafeChange(change, directory);
-}
-
-async function rollbackSafeChange(
-    change: FinalizedSafeChange,
-    directory: string,
     rework?: Rework,
 ): Promise<void> {
-    const repo = gitAt(directory);
-    const featurePath = resolve(directory, change.path);
-    const feature = gitAt(featurePath);
+    const repo = git.original.repo;
+    const feature = git.requireFeature();
+    const featurePath = resolve(git.original.directory, change.path);
 
     if (!change.finalizedState || change.prepareStash === undefined ||
         change.finalizeStash === undefined) {
@@ -42,17 +20,17 @@ async function rollbackSafeChange(
         await repo.revparse(["HEAD"]) !== change.finalHead) {
         throw new Error("Original branch moved since finalize; refusing to undo");
     }
-    if (resolve(await feature.revparse(["--show-toplevel"])) !== featurePath ||
-        await feature.revparse(["--path-format=absolute", "--git-common-dir"]) !==
+    if (resolve(await feature.repo.revparse(["--show-toplevel"])) !== featurePath ||
+        await feature.repo.revparse(["--path-format=absolute", "--git-common-dir"]) !==
         await repo.revparse(["--path-format=absolute", "--git-common-dir"]) ||
-        await feature.raw(["symbolic-ref", "--short", "HEAD"]) !== change.featureBranch ||
-        await feature.revparse(["HEAD"]) !== change.loopEnd ||
+        await feature.repo.raw(["symbolic-ref", "--short", "HEAD"]) !== change.featureBranch ||
+        await feature.repo.revparse(["HEAD"]) !== change.loopEnd ||
         await repo.revparse([`refs/heads/${change.featureBranch}`]) !== change.loopEnd ||
-        !(await feature.status(["--untracked-files=all"])).isClean() ||
-        await feature.raw(["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])) {
+        !(await feature.repo.status(["--untracked-files=all"])).isClean() ||
+        await feature.repo.raw(["ls-files", "--others", "--ignored", "--exclude-standard", "-z"])) {
         throw new Error("Feature worktree changed or contains files; refusing to remove it");
     }
-    if (await worktreeFingerprint(repo) !== change.finalizedState) {
+    if (await git.worktreeFingerprint() !== change.finalizedState) {
         throw new Error("Original worktree changed since finalize; refusing to undo");
     }
     await repo.raw(["merge-base", "--is-ancestor", change.preMergeHead, change.finalHead]);
@@ -66,14 +44,14 @@ async function rollbackSafeChange(
         }
     }
     if (change.prepareStash && change.finalizeStash) {
-        const first = await stashPaths(repo, change.prepareStash);
-        const second = await stashPaths(repo, change.finalizeStash);
+        const first = await git.stashPaths(change.prepareStash);
+        const second = await git.stashPaths(change.finalizeStash);
         if ([...first].some((path) => second.has(path))) {
             throw new Error("Saved edits overlap; refusing to undo automatically");
         }
     }
     if (change.prepareStash && change.base !== change.preMergeHead) {
-        const saved = await stashPaths(repo, change.prepareStash);
+        const saved = await git.stashPaths(change.prepareStash);
         const committed = await repo.raw([
             "diff", "--no-renames", "--name-only", "-z", change.base, change.preMergeHead,
         ]);
@@ -83,12 +61,10 @@ async function rollbackSafeChange(
     }
 
     // Keep the merged result reachable before moving the original branch.
-    if (rework) {
-        await createStoredWorktree(directory, rework.branch, change.finalHead);
-    }
+    if (rework) await git.createStoredWorktree(rework.branch, change.finalHead);
 
     // Keep an extra backup until the original edits have been restored.
-    const backup = await takeStash(repo, `undo ${change.featureBranch}`);
+    const backup = await git.takeStash(`undo ${change.featureBranch}`);
     const backupOid = backup ? await repo.revparse([backup]) : "";
     if (!(await repo.status(["--untracked-files=all"])).isClean()) {
         throw new Error(`Could not clean the original worktree; backup: ${backupOid}`);
@@ -127,6 +103,6 @@ async function rollbackSafeChange(
     }
 
     for (const oid of [change.prepareStash, change.finalizeStash, backupOid]) {
-        await dropStash(repo, oid);
+        await git.dropStash(oid);
     }
 }
