@@ -1,13 +1,23 @@
 import { resolve } from "node:path";
 import { realpath } from "node:fs/promises";
 import { Plugin } from "@opencode/plugin";
+import { Schema } from "effect";
 import { prepareSafeChange } from "../../core/stages/prepare-safe-change.ts";
 import { finalizeSafeChange } from "../../core/stages/finalize-safe-change.ts";
 import { reworkSafeChange, undoSafeChange } from "../../core/stages/undo-safe-change.ts";
 import type { FinalizedSafeChange, SafeChange } from "../../core/types.ts";
 import { HunkClient } from "../../core/hunk-integration/client.ts";
 import { captureFeedback, gitDiff, openReview, planReview } from "../../core/hunk-integration/review.ts";
-import type { ReviewRange, ReviewState, ReviewStore } from "../../core/hunk-integration/types.ts";
+import type { ReviewState, ReviewStore } from "../../core/hunk-integration/types.ts";
+
+const changeInput = Schema.Struct({
+    path: Schema.String.check(Schema.isMinLength(1)),
+    branch: Schema.String.check(Schema.isMinLength(1)),
+});
+
+const reviewInput = Schema.Struct({
+    range: Schema.Literals(["agent", "all", "original"]),
+});
 
 type State =
     | { phase: "prepared"; change: SafeChange }
@@ -46,19 +56,11 @@ export default Plugin.define({
             editor.add({
                 name: "prepare",
                 description: "Create a feature worktree and branch; commit existing edits there. Call before making the code change.",
-                input: {
-                    type: "object",
-                    properties: {
-                        path: { type: "string", minLength: 1 },
-                        branch: { type: "string", minLength: 1 },
-                    },
-                    required: ["path", "branch"],
-                    additionalProperties: false,
-                },
+                input: changeInput,
                 options: { namespace: "safe_change", codemode: false },
                 execute: (input, call) => exclusive(key, async () => {
                     if (await state()) throw new Error("A safe change is already active for this project");
-                    const { path, branch } = input as { path: string; branch: string };
+                    const { path, branch } = input;
                     const destination = resolve(directory, path);
                     await ctx.permission.assert({
                         sessionID: call.sessionID,
@@ -112,17 +114,12 @@ export default Plugin.define({
             editor.add({
                 name: "review",
                 description: "Open the user's chosen committed diff in Hunk, or switch the existing window. Keep it open until safe_change_review_feedback captures the notes.",
-                input: {
-                    type: "object",
-                    properties: { range: { type: "string", enum: ["agent", "all", "original"] } },
-                    required: ["range"],
-                    additionalProperties: false,
-                },
+                input: reviewInput,
                 options: { namespace: "safe_change", codemode: false },
                 execute: (input, call) => exclusive(key, async () => {
                     const current = await state();
                     if (current?.phase !== "finalized") throw new Error("No finalized safe change for this project");
-                    const { range } = input as { range: ReviewRange };
+                    const { range } = input;
                     const plan = planReview(current.change, range, directory);
                     await ctx.permission.assert({
                         sessionID: call.sessionID, agent: call.agent,
@@ -182,20 +179,12 @@ export default Plugin.define({
             editor.add({
                 name: "rework",
                 description: "Restore the original branch to its pre-merge state and keep the merged result in a new branch and worktree for rework.",
-                input: {
-                    type: "object",
-                    properties: {
-                        path: { type: "string", minLength: 1 },
-                        branch: { type: "string", minLength: 1 },
-                    },
-                    required: ["path", "branch"],
-                    additionalProperties: false,
-                },
+                input: changeInput,
                 options: { namespace: "safe_change", codemode: false },
                 execute: (input, call) => exclusive(key, async () => {
                     const current = await state();
                     if (current?.phase !== "finalized") throw new Error("No finalized safe change for this project");
-                    const { path, branch } = input as { path: string; branch: string };
+                    const { path, branch } = input;
                     const destination = resolve(directory, path);
                     await ctx.permission.assert({
                         sessionID: call.sessionID,

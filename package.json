@@ -43,6 +43,7 @@
   },
   "dependencies": {
     "@opencode/plugin": "^2.5.1",
+    "effect": "^4.1.0",
     "simple-git": "^4.3.0"
   },
   "devDependencies": {
