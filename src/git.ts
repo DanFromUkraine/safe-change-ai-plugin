@@ -1,0 +1,153 @@
+import { simpleGit } from "simple-git";
+import { BASE_STORAGE_LOCATION, ERRORS } from "./constants.ts";
+import { readdir } from "node:fs/promises";
+import { getBranchName, getWorktreePathname } from "./utils.ts";
+import path from "node:path";
+import { result } from "effect/Stream";
+
+export default class Git {
+    worktreePathname: string;
+    featureBranchName: string;
+    originalSymbolicBranch: string | null = null;
+    originalCommitHash: string | null = null;
+
+
+    constructor(public featureName: string) {
+        this.worktreePathname = getWorktreePathname(this.featureName);
+        this.featureBranchName = getBranchName(this.featureName);
+    }
+
+    cmdFromWorktree(userCommand: string) {
+        return simpleGit({ baseDir: this.worktreePathname }).cmd`${userCommand}`;
+    }
+
+    private async checkIfBranchExists(): Promise<boolean> {
+        const { all: allBranches } = await simpleGit().branch();
+
+        return allBranches.some(name => name === getBranchName(this.featureName));
+    }
+
+    private async checkIfWorktreeExists(): Promise<boolean> {
+        try {
+            const workspaces = await readdir(BASE_STORAGE_LOCATION);
+            return workspaces.some(name => name === path.basename(getWorktreePathname(this.featureName)));
+        } catch (_e) {
+            return false;
+        }
+    }
+
+    async getOriginalBranch() {
+        const git = simpleGit();
+
+        const branchExists = await this.checkIfBranchExists();
+        const workspaceExists = await this.checkIfWorktreeExists();
+
+        if (!branchExists && workspaceExists) throw ERRORS.BRANCH_DOES_NOT_EXIST;
+        else if (branchExists && !workspaceExists) throw ERRORS.WORKSPACE_DOES_NOT_EXIST;
+        else if (!branchExists && !workspaceExists) throw ERRORS.FEAT_DOES_NOT_EXIST;
+
+        const originalBranch = (await git.cmd`log -1 --format=%(trailers:key=ORIGINAL_BRANCH,valueonly) ${getBranchName(this.featureName)}`).trim();
+
+        if (originalBranch.length === 0) throw ERRORS.ORIGINAL_BRANCH_NOT_RECORDED;
+
+        return originalBranch;
+    }
+
+    async pickyCleanup() {
+        const branchExists = await this.checkIfBranchExists();
+        const workspaceExists = await this.checkIfWorktreeExists();
+        const git = simpleGit();
+
+        if (branchExists)
+            await git.cmd`branch -d ${this.featureBranchName}`;
+        if (workspaceExists)
+            await git.cmd`worktree remove ${this.worktreePathname}`;
+    }
+
+    async createFeatureWorktree() {
+        const git = simpleGit();
+
+        // validate that we are not in a half-broken state from previous changes
+        const branchExists = await this.checkIfBranchExists();
+        const workspaceExists = await this.checkIfWorktreeExists();
+
+        if (branchExists && !workspaceExists) throw ERRORS.BRANCH_ALREADY_EXISTS;
+        else if (!branchExists && workspaceExists) throw ERRORS.WORKSPACE_ALREADY_EXISTS;
+        else if (branchExists && workspaceExists) throw ERRORS.FEAT_ALREADY_EXISTS;
+
+        // here we need to initialize our pointers on the original branch, so later we can add trailers to our commits
+        try {
+            const currSymbolicBranch = (await git.cmd`branch --show-current`).trim();
+            const currCommitHash = (await git.cmd`rev-parse HEAD`).trim();
+
+            if (currSymbolicBranch.length === 0)
+                throw ERRORS.TEMP; // it means that we are currently in a detached state, which is not good, not good
+
+            this.originalSymbolicBranch = currSymbolicBranch;
+            this.originalCommitHash = currCommitHash;
+        } catch (primaryError) {
+            throw ERRORS.TEMP; // again, here we will display our primaryError in a convenient text wrapper
+        }
+
+        // here we try to safely create our worktree, and if we fail in it, then we try to clenup the potential mess that we created
+        try {
+            await git.cmd`worktree add -b ${this.featureBranchName} ${this.worktreePathname} `;
+        } catch (primaryError) {
+            try {
+                await this.pickyCleanup();
+            } catch (cleanupError) {
+                const branchExists = await this.checkIfBranchExists();
+                const workspaceExists = await this.checkIfWorktreeExists();
+
+                throw ERRORS.getWorktreeCreationAndCleanupError({
+                    primaryError, cleanupError, branchExists, workspaceExists
+                });
+            }
+            throw ERRORS.getWorktreeCreationError(primaryError);
+        }
+    }
+
+    async commitOnWorktree(message: string) {
+        if (!this.originalCommitHash || !this.originalSymbolicBranch)
+            throw ERRORS.TEMP; // we should not create commits if we don't have enough metadata to do something we them later
+
+        const branchExists = await this.checkIfBranchExists();
+        const worktreeExists = await this.checkIfWorktreeExists();
+
+        if (!branchExists || !worktreeExists)
+            throw ERRORS.TEMP;
+
+        try {
+            const statusAll = await this.cmdFromWorktree(`status --porcelain`);
+            if (statusAll.trim().length !== 0) {
+                await this.cmdFromWorktree("add -A");
+                await this.cmdFromWorktree(`commit -m "${message}" --trailer "SYM_ORIG_BRANCH:${this.originalSymbolicBranch}" --trailer "ORIG_HASH:${this.originalCommitHash}"`);
+            }
+        } catch (primaryError) {
+            throw ERRORS.TEMP; // again, we should attach here our primaryError 
+        }
+    }
+
+    async stashChanges(message: string): Promise<{ stashWriteSuccess: boolean; ref: string }> {
+        const git = simpleGit();
+
+        const getStashRef = async (): Promise<string> => {
+            try {
+                return (await git.cmd`rev-parse -q --verify refs/stash`).trim();
+            } catch {
+                return "";
+            }
+        };
+
+        try {
+            const initialRef = await getStashRef();
+            await git.cmd`stash push -m ${message}`;
+            const resultRef = await getStashRef();
+
+            return !resultRef || initialRef === resultRef ? 
+                { stashWriteSuccess: false, ref: "" } : { stashWriteSuccess: true, ref: resultRef };
+        } catch (primaryError) {
+            throw ERRORS.TEMP; // again, we will include some useful info from primaryError
+        }
+    }
+}
