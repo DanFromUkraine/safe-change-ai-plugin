@@ -5,5 +5,8 @@ export default async function prepare(featureName: string) {
     const git = new Git(featureName); 
 
     await git.createFeatureWorktree();
-    await git.commitOnWorktree(`Storing all previous changes before making any new ones for the "${featureName}" feature`);
+    await git.commit({
+        message: `Storing all previous changes before making any new ones for the "${featureName}" feature`,
+        baseDir: git.worktreePathname
+    });
 }

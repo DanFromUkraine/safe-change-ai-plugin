@@ -17,8 +17,13 @@ export default class Git {
         this.featureBranchName = getBranchName(this.featureName);
     }
 
-    cmdFromWorktree(userCommand: string) {
-        return simpleGit({ baseDir: this.worktreePathname }).cmd`${userCommand}`;
+    async getCurrCommitHash(baseDir: string) {
+        const git = simpleGit({ baseDir });
+        try {
+            return (await git.cmd`rev-parse HEAD`).trim();
+        } catch (primaryError) {
+            throw ERRORS.TEMP;
+        }
     }
 
     private async checkIfBranchExists(): Promise<boolean> {
@@ -107,7 +112,9 @@ export default class Git {
         }
     }
 
-    async commitOnWorktree(message: string) {
+    async commit({ message, baseDir }: { message: string; baseDir: string }): Promise<string | undefined> {
+        const git = simpleGit({ baseDir });
+
         if (!this.originalCommitHash || !this.originalSymbolicBranch)
             throw ERRORS.TEMP; // we should not create commits if we don't have enough metadata to do something we them later
 
@@ -118,36 +125,67 @@ export default class Git {
             throw ERRORS.TEMP;
 
         try {
-            const statusAll = await this.cmdFromWorktree(`status --porcelain`);
+            const statusAll = await git.cmd`status --porcelain`;
             if (statusAll.trim().length !== 0) {
-                await this.cmdFromWorktree("add -A");
-                await this.cmdFromWorktree(`commit -m "${message}" --trailer "SYM_ORIG_BRANCH:${this.originalSymbolicBranch}" --trailer "ORIG_HASH:${this.originalCommitHash}"`);
+                await git.cmd`add -A`;
+                await git.cmd`commit -m ${message} --trailer ${`SYM_ORIG_BRANCH:${this.originalSymbolicBranch}`} --trailer ${`ORIG_HASH:${this.originalCommitHash}`}`;
+                return this.getCurrCommitHash(baseDir);
             }
         } catch (primaryError) {
             throw ERRORS.TEMP; // again, we should attach here our primaryError 
         }
     }
 
-    async stashChanges(message: string): Promise<{ stashWriteSuccess: boolean; ref: string }> {
+
+    async createStash(): Promise<{ stashWriteSuccess: boolean; ref: string }> {
         const git = simpleGit();
 
-        const getStashRef = async (): Promise<string> => {
-            try {
-                return (await git.cmd`rev-parse -q --verify refs/stash`).trim();
-            } catch {
-                return "";
-            }
-        };
+        try {
+            const ref = (await git.cmd`stash create`).trim();
+            return !ref ? {
+                stashWriteSuccess: false,
+                ref: ""
+            } : {
+                stashWriteSuccess: true,
+                ref
+            };
+        } catch (primaryError) {
+            throw ERRORS.TEMP;
+        }
+    }
+
+    async applyStash({ ref, baseDir }: { ref: string; baseDir: string }): Promise<boolean> {
+        const git = simpleGit({ baseDir });
+
+        const statusAll = (await git.cmd`status --porcelain`).trim();
+        if (statusAll.length !== 0)
+            throw ERRORS.TEMP; // we must not allow the situation where we apply stash, and our working tree is not clean, otherwise rollbacking would be really diffucult
 
         try {
-            const initialRef = await getStashRef();
-            await git.cmd`stash push -m ${message}`;
-            const resultRef = await getStashRef();
-
-            return !resultRef || initialRef === resultRef ? 
-                { stashWriteSuccess: false, ref: "" } : { stashWriteSuccess: true, ref: resultRef };
-        } catch (primaryError) {
-            throw ERRORS.TEMP; // again, we will include some useful info from primaryError
+            await git.cmd`stash apply ${ref} --index`;
+            return true;
         }
+        catch (primaryError) {
+            return false;
+        }
+    }
+
+
+    async hardReset({ baseDir, ref }: { baseDir: string; ref: string } = { baseDir: "", ref: "HEAD" }) {
+        const git = simpleGit({ baseDir })
+
+        try {
+            await git.cmd`reset --hard ${ref}`;
+        } catch (primaryError) {
+            const statusAll = await git.cmd`status --porcelain`;
+            if (statusAll.length === 0)
+                return;
+
+            throw ERRORS.TEMP;
+        }
+    }
+
+    async merge({ baseDir, target }: { baseDir: string; target: string }) {
+        
     }
 }
