@@ -26,6 +26,15 @@ export default class Git {
         }
     }
 
+
+    private async exitOnConflict() {
+        // you may wonder why we don't accept baseDir as an argument is simple: if we already merge smth into user's working space we must be 1_000_000% sure that there will be NO conflicts
+        const git = simpleGit({ baseDir: this.worktreePathname });
+        const status = await git.status();
+        if (status.conflicted.length > 0)
+            throw ERRORS.TEMP;
+    }
+
     private async checkIfBranchExists(): Promise<boolean> {
         const { all: allBranches } = await simpleGit().branch();
 
@@ -51,7 +60,7 @@ export default class Git {
         else if (branchExists && !workspaceExists) throw ERRORS.WORKSPACE_DOES_NOT_EXIST;
         else if (!branchExists && !workspaceExists) throw ERRORS.FEAT_DOES_NOT_EXIST;
 
-        const originalBranch = (await git.cmd`log -1 --format=%(trailers:key=ORIGINAL_BRANCH,valueonly) ${getBranchName(this.featureName)}`).trim();
+        const originalBranch = (await git.cmd`log -1 --format=%(trailers:key=SYM_ORIG_BRANCH,valueonly) ${getBranchName(this.featureName)}`).trim();
 
         if (originalBranch.length === 0) throw ERRORS.ORIGINAL_BRANCH_NOT_RECORDED;
 
@@ -154,7 +163,7 @@ export default class Git {
         }
     }
 
-    async applyStash({ ref, baseDir }: { ref: string; baseDir: string }): Promise<boolean> {
+    async applyStash({ ref, baseDir }: { ref: string; baseDir: string }) {
         const git = simpleGit({ baseDir });
 
         const statusAll = (await git.cmd`status --porcelain`).trim();
@@ -163,13 +172,12 @@ export default class Git {
 
         try {
             await git.cmd`stash apply ${ref} --index`;
-            return true;
         }
         catch (primaryError) {
-            return false;
+            await this.exitOnConflict();
+            throw ERRORS.TEMP;
         }
     }
-
 
     async hardReset({ baseDir, ref }: { baseDir: string; ref: string } = { baseDir: "", ref: "HEAD" }) {
         const git = simpleGit({ baseDir })
@@ -185,7 +193,27 @@ export default class Git {
         }
     }
 
+    async canCreateMergeCommit() {
+        const git = simpleGit({ baseDir: this.worktreePathname });
+
+        const isMerging =  await git
+            .revparse(['--verify', '--quiet', 'MERGE_HEAD'])
+            .then(() => true)
+            .catch(() => false);
+
+        await this.exitOnConflict();
+
+        return isMerging;
+    }
+
     async merge({ baseDir, target }: { baseDir: string; target: string }) {
-        
+        const git = simpleGit({ baseDir });
+
+        try {
+            await git.merge([target]);
+        } catch (primaryError) {
+            await this.exitOnConflict();
+            throw ERRORS.TEMP;
+        }
     }
 }

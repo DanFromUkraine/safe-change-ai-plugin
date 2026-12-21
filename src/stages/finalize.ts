@@ -1,26 +1,37 @@
-import { ERRORS } from "../constants.ts";
 import Git from "../git.ts";
+import { getBranchName } from "../utils.ts";
 
 export default async function applyChanges(featureName: string) {
     const git = new Git(featureName);
-    const lastCommitRef = await git.commit({
-        message: `Saving all changes for the ${featureName}`,
-        baseDir: git.worktreePathname
-    });
-    const fallbackCommitRef = await git.getCurrCommitHash(git.worktreePathname);
+    const readyToCreateMergeCommit = await git.canCreateMergeCommit();
 
-    
-
+    if (readyToCreateMergeCommit) {
+        await git.commit({
+            message: `Resolved conflicts when merging ${getBranchName(featureName)} into ${git.originalSymbolicBranch}`,
+            baseDir: git.worktreePathname
+        })
+    } else {
+        await git.commit({
+            message: `Saving all changes for the ${featureName}`,
+            baseDir: git.worktreePathname
+        });
+    }
     const { stashWriteSuccess, ref: stashRef } = await git.createStash();
 
-    if (stashWriteSuccess) {
-        const mergeConflicts = await git.applyStash({ ref: stashRef, baseDir: git.worktreePathname })
-        if (mergeConflicts)
-            throw ERRORS.TEMP;
+    const originalBranch = await git.getOriginalBranch();
+    await git.merge({ baseDir: git.worktreePathname, target: originalBranch });
 
-        await git.hardReset({ ref: lastCommitRef ? lastCommitRef : fallbackCommitRef, baseDir: git.worktreePathname })
+    if (stashWriteSuccess) {
+        await git.applyStash({ ref: stashRef, baseDir: git.worktreePathname });
+        await git.hardReset({ ref: "HEAD", baseDir: git.worktreePathname });
     }
 
-    // await git.stashChanges(`Storing all previous user's changes before merging "${featureName}" feature into ${git.originalSymbolicBranch}`);
-
+    const currDir = process.cwd();
+    if (stashWriteSuccess) {
+        await git.hardReset({ baseDir: currDir, ref: "HEAD" })
+        await git.merge({ baseDir: currDir, target: git.worktreePathname });
+        await git.applyStash({ baseDir: currDir, ref: stashRef })
+    } else {
+        await git.merge({ baseDir: currDir, target: git.worktreePathname });
+    }
 }
