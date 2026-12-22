@@ -1,9 +1,8 @@
 import { simpleGit } from "simple-git";
 import { BASE_STORAGE_LOCATION, ERRORS } from "./constants.ts";
 import { readdir } from "node:fs/promises";
-import { getBranchName, getWorktreePathname } from "./utils.ts";
+import { getBranchName, getWorktreePathname, readSafe } from "./utils.ts";
 import path from "node:path";
-import { result } from "effect/Stream";
 
 export default class Git {
     worktreePathname: string;
@@ -17,19 +16,21 @@ export default class Git {
         this.featureBranchName = getBranchName(this.featureName);
     }
 
-    async getCurrCommitHash(baseDir: string) {
-        const git = simpleGit({ baseDir });
-        try {
-            return (await git.cmd`rev-parse HEAD`).trim();
-        } catch (primaryError) {
-            throw ERRORS.TEMP;
-        }
+    async readMetadataFromHEAD(baseDir?: string) {
+        const git = simpleGit(baseDir === undefined ? {} : { baseDir });
+
+        const currSymbolicBranch = (await git.cmd`branch --show-current`).trim();
+        const currCommitHash = (await git.cmd`rev-parse HEAD`).trim();
+
+        return {
+            branch: readSafe(currSymbolicBranch),
+            hash: readSafe(currCommitHash)
+        };
     }
 
 
-    private async assertNoConflicts() {
-        // you may wonder why we don't accept baseDir as an argument is simple: if we already merge smth into user's working space we must be 1_000_000% sure that there will be NO conflicts
-        const git = simpleGit({ baseDir: this.worktreePathname });
+    private async assertNoConflicts(baseDir?: string) {
+        const git = simpleGit(baseDir === undefined ? {} : { baseDir: baseDir });
         const status = await git.status();
         if (status.conflicted.length > 0)
             throw ERRORS.TEMP;
@@ -93,19 +94,10 @@ export default class Git {
         else if (!branchExists && workspaceExists) throw ERRORS.WORKSPACE_ALREADY_EXISTS;
         else if (branchExists && workspaceExists) throw ERRORS.FEAT_ALREADY_EXISTS;
 
-        // here we need to initialize our pointers on the original branch, so later we can add trailers to our commits
-        try {
-            const currSymbolicBranch = (await git.cmd`branch --show-current`).trim();
-            const currCommitHash = (await git.cmd`rev-parse HEAD`).trim();
 
-            if (currSymbolicBranch.length === 0)
-                throw ERRORS.TEMP; // it means that we are currently in a detached state, which is not good, not good
-
-            this.originalSymbolicBranch = currSymbolicBranch;
-            this.originalCommitHash = currCommitHash;
-        } catch (primaryError) {
-            throw ERRORS.TEMP; // again, here we will display our primaryError in a convenient text wrapper
-        }
+        const branchMetadata = await this.readMetadataFromHEAD();
+        this.originalSymbolicBranch = branchMetadata.branch;
+        this.originalCommitHash = branchMetadata.hash;
 
         // here we try to safely create our worktree, and if we fail in it, then we try to clenup the potential mess that we created
         try {
@@ -140,7 +132,9 @@ export default class Git {
         try {
             await git.cmd`add -A`;
             await git.cmd`commit --allow-empty -m ${message} --trailer ${`SYM-ORIG-BRANCH:${this.originalSymbolicBranch}`} --trailer ${`ORIG-HASH:${this.originalCommitHash}`}`;
-            return this.getCurrCommitHash(baseDir);
+            const branchMetadata = await this.readMetadataFromHEAD(baseDir);
+
+            return branchMetadata.hash;
         } catch (primaryError) {
             throw ERRORS.TEMP; // again, we should attach here our primaryError 
         }
@@ -175,7 +169,7 @@ export default class Git {
             await git.cmd`stash apply ${ref} --index`;
         }
         catch (primaryError) {
-            await this.assertNoConflicts();
+            await this.assertNoConflicts(this.worktreePathname);
             throw ERRORS.TEMP;
         }
     }
@@ -202,7 +196,7 @@ export default class Git {
             .then(() => true)
             .catch(() => false);
 
-        await this.assertNoConflicts();
+        await this.assertNoConflicts(this.worktreePathname);
 
         return isMerging;
     }
@@ -213,8 +207,9 @@ export default class Git {
         try {
             await git.merge([target]);
         } catch (primaryError) {
-            await this.assertNoConflicts();
+            await this.assertNoConflicts(this.worktreePathname);
             throw ERRORS.TEMP;
         }
     }
+
 }
