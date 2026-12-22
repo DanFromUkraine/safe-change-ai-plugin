@@ -1,8 +1,8 @@
-import Git from "../git.ts";
+import { GitTargeted } from "../git-targeted.ts";
 import { getBranchName, readSafe } from "../utils.ts";
 
 export default async function applyChanges(featureName: string) {
-    const git = new Git(featureName);
+    const git = new GitTargeted(featureName);
     await git.initMetadata();
     const readyToCreateMergeCommit = await git.canCreateMergeCommit();
 

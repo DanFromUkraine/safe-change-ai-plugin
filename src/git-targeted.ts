@@ -1,10 +1,11 @@
 import { simpleGit } from "simple-git";
-import { BASE_STORAGE_LOCATION, ERRORS } from "./constants.ts";
-import { readdir } from "node:fs/promises";
-import { getBranchName, getWorktreePathname, readSafe } from "./utils.ts";
-import path from "node:path";
+import { ERRORS } from "./constants.ts";
+import { checkIfWorktreeExists, getBranchName, getWorktreePathname } from "./utils.ts";
+import { inherits } from "node:util";
+import { GitTargetless } from "./git-targetless.ts";
 
-export default class Git {
+
+export class GitTargeted extends GitTargetless {
     worktreePathname: string;
     featureBranchName: string;
     originalSymbolicBranch: string | null = null;
@@ -12,28 +13,9 @@ export default class Git {
 
 
     constructor(public featureName: string) {
+        super();
         this.worktreePathname = getWorktreePathname(this.featureName);
         this.featureBranchName = getBranchName(this.featureName);
-    }
-
-    async readMetadataFromHEAD(baseDir?: string) {
-        const git = simpleGit(baseDir === undefined ? {} : { baseDir });
-
-        const currSymbolicBranch = (await git.cmd`branch --show-current`).trim();
-        const currCommitHash = (await git.cmd`rev-parse HEAD`).trim();
-
-        return {
-            branch: readSafe(currSymbolicBranch),
-            hash: readSafe(currCommitHash)
-        };
-    }
-
-
-    private async assertNoConflicts(baseDir?: string) {
-        const git = simpleGit(baseDir === undefined ? {} : { baseDir: baseDir });
-        const status = await git.status();
-        if (status.conflicted.length > 0)
-            throw ERRORS.TEMP;
     }
 
     private async checkIfBranchExists(): Promise<boolean> {
@@ -42,20 +24,12 @@ export default class Git {
         return allBranches.some(name => name === getBranchName(this.featureName));
     }
 
-    private async checkIfWorktreeExists(): Promise<boolean> {
-        try {
-            const workspaces = await readdir(BASE_STORAGE_LOCATION);
-            return workspaces.some(name => name === path.basename(getWorktreePathname(this.featureName)));
-        } catch (_e) {
-            return false;
-        }
-    }
 
     async initMetadata() {
         const git = simpleGit();
 
         const branchExists = await this.checkIfBranchExists();
-        const workspaceExists = await this.checkIfWorktreeExists();
+        const workspaceExists = await checkIfWorktreeExists(this.featureName);
 
         if (!branchExists && workspaceExists) throw ERRORS.BRANCH_DOES_NOT_EXIST;
         else if (branchExists && !workspaceExists) throw ERRORS.WORKSPACE_DOES_NOT_EXIST;
@@ -75,7 +49,7 @@ export default class Git {
     async partialCleanup() {
         const git = simpleGit();
         const branchExistsStartState = await this.checkIfBranchExists();
-        const workspaceExistsStartState = await this.checkIfWorktreeExists();
+        const workspaceExistsStartState = await checkIfWorktreeExists(this.featureName);
 
         try {
             if (branchExistsStartState)
@@ -84,7 +58,7 @@ export default class Git {
                 await git.cmd`worktree remove ${this.worktreePathname}`;
         } catch (primaryError) {
             const branchExistsEndState = await this.checkIfBranchExists();
-            const workspaceExistsEndState = await this.checkIfWorktreeExists();
+            const workspaceExistsEndState = await checkIfWorktreeExists(this.featureName);
 
             throw ERRORS.TEMP; // we should display here info whether we failed to delete smth, or what otherwise happened 
         }
@@ -98,7 +72,7 @@ export default class Git {
             await git.cmd`worktree remove ${this.worktreePathname}`;
         } catch (primaryError) {
             const branchExistsEndState = await this.checkIfBranchExists();
-            const workspaceExistsEndState = await this.checkIfWorktreeExists();
+            const workspaceExistsEndState = await checkIfWorktreeExists(this.featureName);
 
             throw ERRORS.TEMP;
         }
@@ -110,7 +84,7 @@ export default class Git {
 
         // validate that we are not in a half-broken state from previous changes
         const branchExists = await this.checkIfBranchExists();
-        const workspaceExists = await this.checkIfWorktreeExists();
+        const workspaceExists = await checkIfWorktreeExists(this.featureName);
 
         if (branchExists && !workspaceExists) throw ERRORS.BRANCH_ALREADY_EXISTS;
         else if (!branchExists && workspaceExists) throw ERRORS.WORKSPACE_ALREADY_EXISTS;
@@ -137,7 +111,7 @@ export default class Git {
             throw ERRORS.TEMP; // we should not create commits if we don't have enough metadata to do something we them later
 
         const branchExists = await this.checkIfBranchExists();
-        const worktreeExists = await this.checkIfWorktreeExists();
+        const worktreeExists = await checkIfWorktreeExists(this.featureName);
 
         if (!branchExists || !worktreeExists)
             throw ERRORS.TEMP;
@@ -154,22 +128,6 @@ export default class Git {
     }
 
 
-    async createStash(): Promise<{ stashWriteSuccess: boolean; ref: string }> {
-        const git = simpleGit();
-
-        try {
-            const ref = (await git.cmd`stash create`).trim();
-            return !ref ? {
-                stashWriteSuccess: false,
-                ref: ""
-            } : {
-                stashWriteSuccess: true,
-                ref
-            };
-        } catch (primaryError) {
-            throw ERRORS.TEMP;
-        }
-    }
 
     async applyStash({ ref, baseDir }: { ref: string; baseDir: string }) {
         const git = simpleGit({ baseDir });
@@ -187,19 +145,6 @@ export default class Git {
         }
     }
 
-    async hardReset({ baseDir, ref }: { baseDir: string; ref: string } = { baseDir: "", ref: "HEAD" }) {
-        const git = simpleGit({ baseDir })
-
-        try {
-            await git.cmd`reset --hard ${ref}`;
-        } catch (primaryError) {
-            const statusAll = await git.cmd`status --porcelain`;
-            if (statusAll.length === 0)
-                return;
-
-            throw ERRORS.TEMP;
-        }
-    }
 
     async canCreateMergeCommit() {
         const git = simpleGit({ baseDir: this.worktreePathname });

@@ -1,5 +1,7 @@
 
 export const BASE_STORAGE_LOCATION = "_TMP_DATA_STORAGE";
+export const WORKTREE_SUFFIX = "__WORKTREE";
+export const BRANCH_SUFFIX = "__FEAT";
 
 export const ERRORS = {
     FEAT_DOES_NOT_EXIST: "Feature branch and worktree do not exist.",

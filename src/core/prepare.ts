@@ -1,8 +1,8 @@
-import Git from "../git.ts";
+import { GitTargeted } from "../git-targeted.ts";
 
 
 export default async function prepare(featureName: string) {
-    const git = new Git(featureName); 
+    const git = new GitTargeted(featureName);
 
     await git.createFeatureWorktree();
     await git.commit({
