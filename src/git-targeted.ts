@@ -1,7 +1,6 @@
 import { simpleGit } from "simple-git";
 import { ERRORS } from "./constants.ts";
 import { checkIfWorktreeExists, getBranchName, getWorktreePathname } from "./utils.ts";
-import { inherits } from "node:util";
 import { GitTargetless } from "./git-targetless.ts";
 
 
@@ -159,11 +158,11 @@ export class GitTargeted extends GitTargetless {
         return isMerging;
     }
 
-    async merge({ baseDir, target }: { baseDir: string; target: string }) {
+    async merge({ baseDir, target, strategy }: { baseDir: string; target: string; strategy: "squash" | "normal" }) {
         const git = simpleGit({ baseDir });
 
         try {
-            await git.merge([target]);
+            await git.merge([target, strategy === "squash" ? "--squash" : ""]);
         } catch (primaryError) {
             await this.assertNoConflicts(this.worktreePathname);
             throw ERRORS.TEMP;

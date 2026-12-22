@@ -19,7 +19,7 @@ export default async function applyChanges(featureName: string) {
     }
     const { stashWriteSuccess, ref: stashRef } = await git.createStash();
 
-    await git.merge({ baseDir: git.worktreePathname, target: readSafe(git.originalSymbolicBranch) });
+    await git.merge({ baseDir: git.worktreePathname, target: readSafe(git.originalSymbolicBranch), strategy: "normal" });
 
     if (stashWriteSuccess) {
         await git.applyStash({ ref: stashRef, baseDir: git.worktreePathname });
@@ -29,10 +29,10 @@ export default async function applyChanges(featureName: string) {
     const currDir = process.cwd();
     if (stashWriteSuccess) {
         await git.hardReset({ baseDir: currDir, ref: "HEAD" })
-        await git.merge({ baseDir: currDir, target: git.worktreePathname });
+        await git.merge({ baseDir: currDir, target: git.worktreePathname, strategy: "squash" });
         await git.applyStash({ baseDir: currDir, ref: stashRef })
     } else {
-        await git.merge({ baseDir: currDir, target: git.worktreePathname });
+        await git.merge({ baseDir: currDir, target: git.worktreePathname, strategy: "squash" });
     }
     await git.fullCleanup()
 }

@@ -10,6 +10,20 @@ interface StorageItem {
     isCorrupted: boolean;
 }
 
+interface Feature {
+    name: string;
+    worktreePathname: string;
+    worktreeName: string;
+    branchName: string;
+    HEAD: string;
+    originBranch: string;
+    originCommitRef: string;
+    commits: Array<{
+        ref: string;
+        message: string;
+    }>;
+}
+
 export default async function list() {
     const git = new GitTargetless();
 
@@ -26,8 +40,14 @@ export default async function list() {
         }
     })
     const pluginWorktrees = await git.listPluginWorktrees();
-    const pluginBranches = await git.listPluginBranches(); 
+    const pluginBranches = await git.listPluginBranches();
 
+    const features: Feature[] = [];
+    const fsArtefacts: string[] = [];
+
+    for (let i = 0; i < Math.max(fsItems.length, pluginWorktrees.length, pluginBranches.length); i++) {
+
+    }
 }
 
 
