@@ -27,7 +27,7 @@ export default class Git {
     }
 
 
-    private async exitOnConflict() {
+    private async assertNoConflicts() {
         // you may wonder why we don't accept baseDir as an argument is simple: if we already merge smth into user's working space we must be 1_000_000% sure that there will be NO conflicts
         const git = simpleGit({ baseDir: this.worktreePathname });
         const status = await git.status();
@@ -138,12 +138,9 @@ export default class Git {
             throw ERRORS.TEMP;
 
         try {
-            const statusAll = await git.cmd`status --porcelain`;
-            if (statusAll.trim().length !== 0) {
-                await git.cmd`add -A`;
-                await git.cmd`commit -m ${message} --trailer ${`SYM-ORIG-BRANCH:${this.originalSymbolicBranch}`} --trailer ${`ORIG-HASH:${this.originalCommitHash}`}`;
-                return this.getCurrCommitHash(baseDir);
-            }
+            await git.cmd`add -A`;
+            await git.cmd`commit --allow-empty -m ${message} --trailer ${`SYM-ORIG-BRANCH:${this.originalSymbolicBranch}`} --trailer ${`ORIG-HASH:${this.originalCommitHash}`}`;
+            return this.getCurrCommitHash(baseDir);
         } catch (primaryError) {
             throw ERRORS.TEMP; // again, we should attach here our primaryError 
         }
@@ -178,7 +175,7 @@ export default class Git {
             await git.cmd`stash apply ${ref} --index`;
         }
         catch (primaryError) {
-            await this.exitOnConflict();
+            await this.assertNoConflicts();
             throw ERRORS.TEMP;
         }
     }
@@ -205,7 +202,7 @@ export default class Git {
             .then(() => true)
             .catch(() => false);
 
-        await this.exitOnConflict();
+        await this.assertNoConflicts();
 
         return isMerging;
     }
@@ -216,7 +213,7 @@ export default class Git {
         try {
             await git.merge([target]);
         } catch (primaryError) {
-            await this.exitOnConflict();
+            await this.assertNoConflicts();
             throw ERRORS.TEMP;
         }
     }
