@@ -50,7 +50,7 @@ export default class Git {
         }
     }
 
-    async getOriginalBranch() {
+    async initMetadata() {
         const git = simpleGit();
 
         const branchExists = await this.checkIfBranchExists();
@@ -60,11 +60,15 @@ export default class Git {
         else if (branchExists && !workspaceExists) throw ERRORS.WORKSPACE_DOES_NOT_EXIST;
         else if (!branchExists && !workspaceExists) throw ERRORS.FEAT_DOES_NOT_EXIST;
 
-        const originalBranch = (await git.cmd`log -1 --format=%(trailers:key=SYM_ORIG_BRANCH,valueonly) ${getBranchName(this.featureName)}`).trim();
+        const originalBranch = (await git.cmd`log -1 --format=%(trailers:key=SYM-ORIG-BRANCH,valueonly) ${getBranchName(this.featureName)}`).trim();
+
+        const originalCommit = (await git.cmd`log -1 --format=%(trailers:key=ORIG-HASH,valueonly) ${getBranchName(this.featureName)}`).trim();
 
         if (originalBranch.length === 0) throw ERRORS.ORIGINAL_BRANCH_NOT_RECORDED;
+        if (originalCommit.length === 0) throw ERRORS.TEMP;
 
-        return originalBranch;
+        this.originalSymbolicBranch = originalBranch;
+        this.originalCommitHash = originalCommit;
     }
 
     async pickyCleanup() {
@@ -137,7 +141,7 @@ export default class Git {
             const statusAll = await git.cmd`status --porcelain`;
             if (statusAll.trim().length !== 0) {
                 await git.cmd`add -A`;
-                await git.cmd`commit -m ${message} --trailer ${`SYM_ORIG_BRANCH:${this.originalSymbolicBranch}`} --trailer ${`ORIG_HASH:${this.originalCommitHash}`}`;
+                await git.cmd`commit -m ${message} --trailer ${`SYM-ORIG-BRANCH:${this.originalSymbolicBranch}`} --trailer ${`ORIG-HASH:${this.originalCommitHash}`}`;
                 return this.getCurrCommitHash(baseDir);
             }
         } catch (primaryError) {
@@ -196,7 +200,7 @@ export default class Git {
     async canCreateMergeCommit() {
         const git = simpleGit({ baseDir: this.worktreePathname });
 
-        const isMerging =  await git
+        const isMerging = await git
             .revparse(['--verify', '--quiet', 'MERGE_HEAD'])
             .then(() => true)
             .catch(() => false);

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { BASE_STORAGE_LOCATION } from "./constants.ts";
+import { BASE_STORAGE_LOCATION, ERRORS } from "./constants.ts";
 
 export function validateNaming(featureName: string) {
      const safeName = /^(?!(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z0-9_][a-z0-9_-]{0,99}(?![\s\S])/i;          
@@ -15,4 +15,11 @@ export function getWorktreePathname(featureName: string) {
 
 export function getBranchName(featureName: string) {
     return `__feat_${featureName}`;
+}
+
+
+export function readSafe<T>(value: T | null) {
+    if (value === null)
+        throw ERRORS.TEMP;
+    return value;
 }

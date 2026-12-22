@@ -1,8 +1,9 @@
 import Git from "../git.ts";
-import { getBranchName } from "../utils.ts";
+import { getBranchName, readSafe } from "../utils.ts";
 
 export default async function applyChanges(featureName: string) {
     const git = new Git(featureName);
+    await git.initMetadata();
     const readyToCreateMergeCommit = await git.canCreateMergeCommit();
 
     if (readyToCreateMergeCommit) {
@@ -18,8 +19,7 @@ export default async function applyChanges(featureName: string) {
     }
     const { stashWriteSuccess, ref: stashRef } = await git.createStash();
 
-    const originalBranch = await git.getOriginalBranch();
-    await git.merge({ baseDir: git.worktreePathname, target: originalBranch });
+    await git.merge({ baseDir: git.worktreePathname, target: readSafe(git.originalSymbolicBranch) });
 
     if (stashWriteSuccess) {
         await git.applyStash({ ref: stashRef, baseDir: git.worktreePathname });
