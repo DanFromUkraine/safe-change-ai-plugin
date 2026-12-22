@@ -34,4 +34,5 @@ export default async function applyChanges(featureName: string) {
     } else {
         await git.merge({ baseDir: currDir, target: git.worktreePathname });
     }
+    await git.fullCleanup()
 }

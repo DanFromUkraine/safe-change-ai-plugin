@@ -72,16 +72,38 @@ export default class Git {
         this.originalCommitHash = originalCommit;
     }
 
-    async pickyCleanup() {
-        const branchExists = await this.checkIfBranchExists();
-        const workspaceExists = await this.checkIfWorktreeExists();
+    async partialCleanup() {
         const git = simpleGit();
+        const branchExistsStartState = await this.checkIfBranchExists();
+        const workspaceExistsStartState = await this.checkIfWorktreeExists();
 
-        if (branchExists)
-            await git.cmd`branch -d ${this.featureBranchName}`;
-        if (workspaceExists)
-            await git.cmd`worktree remove ${this.worktreePathname}`;
+        try {
+            if (branchExistsStartState)
+                await git.cmd`branch -d ${this.featureBranchName}`;
+            if (workspaceExistsStartState)
+                await git.cmd`worktree remove ${this.worktreePathname}`;
+        } catch (primaryError) {
+            const branchExistsEndState = await this.checkIfBranchExists();
+            const workspaceExistsEndState = await this.checkIfWorktreeExists();
+
+            throw ERRORS.TEMP; // we should display here info whether we failed to delete smth, or what otherwise happened 
+        }
     }
+
+    async fullCleanup() {
+        const git = simpleGit();
+        try {
+            // the reason why we currently don't check the availability of the feataure branch and the worktree location is because we can run those commands only after successfull scenarious of working with them. Otherwise we had better immedietely intercept errors if smth happens
+            await git.cmd`branch -d ${this.featureBranchName}`;
+            await git.cmd`worktree remove ${this.worktreePathname}`;
+        } catch (primaryError) {
+            const branchExistsEndState = await this.checkIfBranchExists();
+            const workspaceExistsEndState = await this.checkIfWorktreeExists();
+
+            throw ERRORS.TEMP;
+        }
+    }
+
 
     async createFeatureWorktree() {
         const git = simpleGit();
@@ -103,17 +125,8 @@ export default class Git {
         try {
             await git.cmd`worktree add -b ${this.featureBranchName} ${this.worktreePathname} `;
         } catch (primaryError) {
-            try {
-                await this.pickyCleanup();
-            } catch (cleanupError) {
-                const branchExists = await this.checkIfBranchExists();
-                const workspaceExists = await this.checkIfWorktreeExists();
-
-                throw ERRORS.getWorktreeCreationAndCleanupError({
-                    primaryError, cleanupError, branchExists, workspaceExists
-                });
-            }
-            throw ERRORS.getWorktreeCreationError(primaryError);
+            await this.partialCleanup();
+            throw ERRORS.TEMP;
         }
     }
 
